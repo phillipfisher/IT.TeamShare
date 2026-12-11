@@ -39,6 +39,9 @@ export interface AgentOptions {
   maxPeers?: number;
   /** Trust a self-signed signaling certificate (tests only). */
   insecureTls?: boolean;
+  /** Re-register after the signaling connection drops (default true). */
+  reconnect?: boolean;
+  reconnectBaseMs?: number;
 }
 
 export interface AgentStats {
@@ -51,6 +54,8 @@ export interface AgentStats {
 export interface WebRtcAgent {
   key: string;
   stats: AgentStats;
+  /** True while registered with the signaling server. */
+  readonly signalingConnected: boolean;
   close(): void;
 }
 
@@ -59,11 +64,13 @@ export async function startWebRtcAgent(opts: AgentOptions): Promise<WebRtcAgent>
   const stats: AgentStats = { peers: 0, requests: 0, bytesServed: 0, rejectedPeers: 0 };
   const peers = new Map<string, PeerConnection>();
   const maxPeers = opts.maxPeers ?? 64;
-  const ws = new WebSocket(opts.signalingUrl, { rejectUnauthorized: !opts.insecureTls });
+  let ws: WebSocket | null = null;
   let closed = false;
+  let registered = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   const signal = (to: string, data: unknown): void => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "signal", to, data }));
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "signal", to, data }));
   };
 
   const serve = (dc: DataChannel): void => {
@@ -169,34 +176,82 @@ export async function startWebRtcAgent(opts: AgentOptions): Promise<WebRtcAgent>
     }
   };
 
-  await new Promise<void>((resolve, reject) => {
-    ws.on("error", reject);
-    ws.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString()) as {
-        t: string;
-        challenge?: string;
-        from?: string;
-        data?: Record<string, string>;
-        reason?: string;
+  /** Opens the signaling socket and registers; resolves once registered. */
+  const connect = (): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const sock = new WebSocket(opts.signalingUrl, { rejectUnauthorized: !opts.insecureTls });
+      ws = sock;
+      let settled = false;
+      const fail = (e: Error): void => {
+        if (!settled) {
+          settled = true;
+          reject(e);
+        }
       };
-      if (msg.t === "welcome" && msg.challenge) {
-        const sig = sign(REGISTER_DOMAIN, fromHex(msg.challenge), opts.identity.secretKey);
-        ws.send(JSON.stringify({ t: "register", key, sig: toHex(sig) }));
-      } else if (msg.t === "registered") resolve();
-      else if (msg.t === "error" && msg.reason?.includes("registration"))
-        reject(new Error(msg.reason));
-      else if (msg.t === "signal" && msg.from && msg.data && !closed) onSignal(msg.from, msg.data);
+      sock.on("error", (e) => fail(e));
+      sock.on("close", () => {
+        const wasRegistered = registered;
+        registered = false;
+        fail(new Error("signaling closed before registration"));
+        if (wasRegistered && !closed && ws === sock) scheduleReconnect(0);
+      });
+      sock.on("message", (raw) => {
+        let msg: {
+          t: string;
+          challenge?: string;
+          from?: string;
+          data?: Record<string, string>;
+          reason?: string;
+        };
+        try {
+          msg = JSON.parse(raw.toString()) as typeof msg;
+        } catch {
+          return;
+        }
+        if (msg.t === "welcome" && msg.challenge) {
+          const sig = sign(REGISTER_DOMAIN, fromHex(msg.challenge), opts.identity.secretKey);
+          sock.send(JSON.stringify({ t: "register", key, sig: toHex(sig) }));
+        } else if (msg.t === "registered") {
+          registered = true;
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        } else if (msg.t === "error" && msg.reason?.includes("registration"))
+          fail(new Error(msg.reason));
+        else if (msg.t === "signal" && msg.from && msg.data && !closed)
+          onSignal(msg.from, msg.data);
+      });
     });
-  });
+
+  // After a registered connection drops, re-register with capped exponential backoff.
+  const scheduleReconnect = (attempt: number): void => {
+    if (closed || opts.reconnect === false) return;
+    const delay = Math.min(30_000, (opts.reconnectBaseMs ?? 500) * 2 ** attempt);
+    retryTimer = setTimeout(() => {
+      connect().catch(() => {
+        const failed = ws;
+        ws = null;
+        failed?.terminate();
+        scheduleReconnect(attempt + 1);
+      });
+    }, delay);
+  };
+
+  await connect();
 
   return {
     key,
     stats,
+    get signalingConnected() {
+      return registered;
+    },
     close() {
       closed = true;
+      clearTimeout(retryTimer);
       for (const pc of peers.values()) pc.close();
       peers.clear();
-      ws.close();
+      ws?.close();
     },
   };
 }
