@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TeamShare Publisher</title>
+    <link rel="stylesheet" href="/dashboard/dashboard.css" />
+    <script type="module" src="/dashboard/dashboard.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>TeamShare Publisher</h1>
+      <p id="user" aria-live="polite">Signing in…</p>
+    </header>
+    <main>
+      <section id="login" hidden>
+        <p>
+          Sign in to the CMS website first; this dashboard uses your CMS session. Only owners,
+          admins and content publishers can use it.
+        </p>
+      </section>
+      <section aria-labelledby="warnings-h">
+        <h2 id="warnings-h">Warnings</h2>
+        <ul id="warnings" aria-live="polite"></ul>
+      </section>
+      <section aria-labelledby="metrics-h">
+        <h2 id="metrics-h">Metrics</h2>
+        <dl id="metrics"></dl>
+      </section>
+      <section aria-labelledby="policy-h">
+        <h2 id="policy-h">Replication</h2>
+        <form id="policy">
+          <label for="minReplicas">Minimum replicas: <output id="minReplicasOut"></output></label>
+          <input id="minReplicas" type="range" min="1" max="20" step="1" />
+          <label for="maxExtra"
+            >Extra replicas for recent content: <output id="maxExtraOut"></output
+          ></label>
+          <input id="maxExtra" type="range" min="0" max="20" step="1" />
+          <label for="recentDays">Recent window (days): <output id="recentDaysOut"></output></label>
+          <input id="recentDays" type="range" min="0" max="90" step="1" />
+          <button type="submit" id="savePolicy">Save</button>
+          <span id="policyStatus" role="status"></span>
+        </form>
+      </section>
+      <section aria-labelledby="pubs-h">
+        <h2 id="pubs-h">Publications</h2>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Title</th>
+              <th scope="col">Kind</th>
+              <th scope="col">Release</th>
+              <th scope="col">Server copy</th>
+              <th scope="col">Verified replicas</th>
+              <th scope="col">Warnings</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="pubs"></tbody>
+        </table>
+      </section>
+      <section aria-labelledby="jobs-h">
+        <h2 id="jobs-h">Jobs</h2>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Title</th>
+              <th scope="col">Status</th>
+              <th scope="col">Stage</th>
+              <th scope="col">Progress</th>
+              <th scope="col">Error</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="jobs"></tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>

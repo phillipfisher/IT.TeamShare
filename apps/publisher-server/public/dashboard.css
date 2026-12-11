@@ -1,0 +1,69 @@
+/* TeamShare Publisher dashboard. Override via the --ts-* custom properties. */
+:root {
+  --ts-bg: #fff;
+  --ts-fg: #1b1b1b;
+  --ts-accent: #0b5cad;
+  --ts-warn: #a32000;
+  --ts-border: #ccc;
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ts-bg: #161616;
+    --ts-fg: #eee;
+    --ts-accent: #6cb4ff;
+    --ts-warn: #ff8a6b;
+    --ts-border: #444;
+  }
+}
+body {
+  background: var(--ts-bg);
+  color: var(--ts-fg);
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 1rem;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  border-bottom: 1px solid var(--ts-border);
+  padding: 0.35rem;
+  text-align: left;
+}
+.warn {
+  color: var(--ts-warn);
+  font-weight: 600;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+dd {
+  margin: 0;
+}
+form label,
+form input {
+  display: block;
+}
+input[type="range"] {
+  accent-color: var(--ts-accent);
+  width: min(30rem, 100%);
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--ts-accent);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
