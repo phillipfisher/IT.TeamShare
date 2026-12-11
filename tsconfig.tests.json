@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "composite": false,
     "declaration": false,
     "rootDir": ".",
@@ -9,7 +10,9 @@
       "@teamshare/crypto": ["./packages/crypto/src/index.ts"],
       "@teamshare/protocol": ["./packages/protocol/src/index.ts"],
       "@teamshare/storage": ["./packages/storage/src/index.ts"],
-      "@teamshare/native-network": ["./packages/native-network/src/index.ts"]
+      "@teamshare/native-network": ["./packages/native-network/src/index.ts"],
+      "@teamshare/webrtc-gateway": ["./packages/webrtc-gateway/src/index.ts"],
+      "@teamshare/browser-core": ["./packages/browser-core/src/index.ts"]
     }
   },
   "include": ["packages/*/test", "packages/*/src/*.d.ts", "vitest.config.ts"]

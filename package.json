@@ -19,7 +19,10 @@
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
     "eslint": "^9.0.0",
+    "node-turn": "0.0.6",
+    "playwright-core": "1.66.0",
     "prettier": "^3.0.0",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0",

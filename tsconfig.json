@@ -5,6 +5,8 @@
     { "path": "packages/protocol" },
     { "path": "packages/storage" },
     { "path": "packages/native-network" },
-    { "path": "packages/conformance" }
+    { "path": "packages/conformance" },
+    { "path": "packages/webrtc-gateway" },
+    { "path": "packages/browser-core" }
   ]
 }

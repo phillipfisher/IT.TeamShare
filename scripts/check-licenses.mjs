@@ -23,7 +23,10 @@ const out = execFileSync("npx --yes pnpm@12.29.0 -r licenses list --prod --json"
 const json = JSON.parse(out.slice(out.indexOf("{")));
 const bad = [];
 let total = 0;
-for (const [license, pkgs] of Object.entries(json)) {
+// Some packages publish non-SPDX spellings.
+const ALIASES = { "MPL 2.0": "MPL-2.0", "Apache 2.0": "Apache-2.0" };
+for (const [raw, pkgs] of Object.entries(json)) {
+  const license = ALIASES[raw] ?? raw;
   for (const p of pkgs) {
     total++;
     const parts = license.replace(/[()]/g, "").split(/\s+(?:OR|AND)\s+/);

@@ -1,0 +1,29 @@
+{
+  "name": "@teamshare/webrtc-gateway",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@teamshare/crypto": "workspace:*",
+    "node-datachannel": "0.33.7",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@teamshare/browser-core": "workspace:*",
+    "@teamshare/native-network": "workspace:*",
+    "@teamshare/protocol": "workspace:*",
+    "@types/ws": "8.18.2",
+    "hyperdht": "6.37.0"
+  }
+}

@@ -28,4 +28,8 @@ jobs:
       - run: pnpm run lint
       - run: pnpm run format
       - run: pnpm run test
+        env:
+          # GitHub-hosted runners ship Chrome (and Edge); fail rather than silently skip browser E2E.
+          TEAMSHARE_REQUIRE_BROWSER: "1"
+          TEAMSHARE_BROWSERS: chrome,msedge
       - run: pnpm run licenses:check

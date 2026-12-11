@@ -10,6 +10,8 @@ export default defineConfig({
       "@teamshare/protocol": src("protocol"),
       "@teamshare/storage": src("storage"),
       "@teamshare/native-network": src("native-network"),
+      "@teamshare/webrtc-gateway": src("webrtc-gateway"),
+      "@teamshare/browser-core": src("browser-core"),
     },
   },
   test: {
