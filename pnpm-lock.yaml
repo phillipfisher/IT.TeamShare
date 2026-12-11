@@ -256,6 +256,15 @@ importers:
         specifier: 6.37.0
         version: 6.37.0(bare-buffer@3.7.4)(bare-url@2.7.0)
 
+  packages/media:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/native-network:
     dependencies:
       '@teamshare/crypto':
@@ -274,11 +283,29 @@ importers:
         specifier: workspace:*
         version: link:../crypto
 
+  packages/replication:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/storage:
     dependencies:
       '@teamshare/crypto':
         specifier: workspace:*
         version: link:../crypto
+
+  packages/verification:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/webrtc-gateway:
     dependencies:

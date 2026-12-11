@@ -13,6 +13,9 @@ export default defineConfig({
       "@teamshare/webrtc-gateway": src("webrtc-gateway"),
       "@teamshare/browser-core": src("browser-core"),
       "@teamshare/distributed-engine": src("distributed-engine"),
+      "@teamshare/replication": src("replication"),
+      "@teamshare/verification": src("verification"),
+      "@teamshare/media": src("media"),
     },
   },
   test: {

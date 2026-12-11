@@ -8,6 +8,9 @@
     { "path": "packages/conformance" },
     { "path": "packages/webrtc-gateway" },
     { "path": "packages/browser-core" },
-    { "path": "packages/distributed-engine" }
+    { "path": "packages/distributed-engine" },
+    { "path": "packages/replication" },
+    { "path": "packages/verification" },
+    { "path": "packages/media" }
   ]
 }

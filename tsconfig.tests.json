@@ -13,7 +13,10 @@
       "@teamshare/native-network": ["./packages/native-network/src/index.ts"],
       "@teamshare/webrtc-gateway": ["./packages/webrtc-gateway/src/index.ts"],
       "@teamshare/browser-core": ["./packages/browser-core/src/index.ts"],
-      "@teamshare/distributed-engine": ["./packages/distributed-engine/src/index.ts"]
+      "@teamshare/distributed-engine": ["./packages/distributed-engine/src/index.ts"],
+      "@teamshare/replication": ["./packages/replication/src/index.ts"],
+      "@teamshare/verification": ["./packages/verification/src/index.ts"],
+      "@teamshare/media": ["./packages/media/src/index.ts"]
     }
   },
   "include": ["packages/*/test", "packages/*/src/*.d.ts", "vitest.config.ts"]
