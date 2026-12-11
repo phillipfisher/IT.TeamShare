@@ -69,7 +69,7 @@ export function liveFfmpegArgs(
   const enc = opts.videoEncoder ?? "libx264";
   const audio = opts.audio ?? true;
   const n = specs.length;
-  const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...inputArgs];
+  const args = ["-hide_banner", "-nostdin", "-loglevel", "warning", "-y", ...inputArgs];
   args.push("-i", inputUrl);
   const split = `[0:v]split=${n}${specs.map((_, i) => `[s${i}]`).join("")}`;
   // min(ih, H): a smaller source is passed through rather than upscaled.

@@ -406,7 +406,7 @@ export class LiveSession {
     const hadMedia = run.published || run.segments > 0;
     if (!hadMedia) {
       this.failures++;
-      if (code !== 0 && stderr.trim()) {
+      if (stderr.trim()) {
         const tail = stderr.trim().split(this.opts.streamKey).join("***").slice(-200);
         this.warn(`ingest listener exited (${code}): ${tail}`);
       }
