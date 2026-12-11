@@ -6,3 +6,4 @@ LICENSE
 .github/copilot-instructions.md
 dist-embed
 dist-release
+deploy/compose/.work
