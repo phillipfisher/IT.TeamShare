@@ -32,7 +32,7 @@ diagnostics() {
     echo "--- $a status"
     dc exec -T "$a" node dist/main.js status 2>&1 | head -c 20000 || true
   done
-  dc logs --no-color --tail=300 || true
+  dc logs --no-color --tail="${LOG_TAIL:-300}" || true
 }
 
 cleanup() {

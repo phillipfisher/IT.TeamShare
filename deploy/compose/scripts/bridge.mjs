@@ -129,7 +129,17 @@ log("bridge seeding", {
   manifests: manifests.size,
 });
 
+let linkSummary = "";
 async function poll() {
+  const summary = JSON.stringify({
+    connections: seed.stats.connections,
+    requests: seed.stats.requests,
+    links: seed.links().map((l) => `${l.remoteKey.slice(0, 12)}:${l.remoteRole ?? "no-hello"}`),
+  });
+  if (summary !== linkSummary) {
+    linkSummary = summary;
+    log("links", JSON.parse(summary));
+  }
   for (const [id, bytes] of await newManifests()) {
     seed.addManifest(bytes);
     manifests.add(id);

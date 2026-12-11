@@ -47,7 +47,7 @@ x-agent: &agent
     TEAMSHARE_STORAGE_BYTES: 512 MiB
     TEAMSHARE_LIVE_BYTES: 64 MiB
     TEAMSHARE_SIGNALING_URLS: ws://172.30.0.10:8443
-    TEAMSHARE_LOG_LEVEL: info
+    TEAMSHARE_LOG_LEVEL: ${AGENT_LOG_LEVEL:-info}
   healthcheck:
     test: ["CMD", "node", "dist/main.js", "status"]
     interval: 10s
