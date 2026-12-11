@@ -199,7 +199,7 @@ describe("live trust updates (real HTTP, real Agent, HyperDHT testnet)", () => {
     const other = generateKeyPair();
     const good = delegation(t.creator.root, delegate);
     const tampered = new Uint8Array(good);
-    tampered[tampered.length - 1] ^= 1;
+    tampered[tampered.length - 1] = (tampered.at(-1) as number) ^ 1;
     for (const bad of [
       { delegations: [toB64(delegation(delegate, delegate))] }, // self-signed
       { delegations: [toB64(delegation(other, delegate, other.publicKey))] }, // another creator
