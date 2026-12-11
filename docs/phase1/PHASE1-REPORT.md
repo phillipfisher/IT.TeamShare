@@ -29,6 +29,7 @@ Status: **partial**. Everything below was measured on one Windows 11 machine (lo
 - `node-datachannel` interoperates with Chrome and Edge data channels without flags. `werift` and `@roamhq/wrtc` were not needed and were not benchmarked.
 - `node-turn` is used only as a **test fixture** (dev dependency). Production TURN selection remains a Phase 7 decision.
 - Chrome's mDNS host-candidate obfuscation does not block the native Agent because the Agent learns peer-reflexive candidates. Across real NATs, STUN/srflx or TURN will be required; this is untested.
+- CI (GitHub-hosted `ubuntu-latest` and `windows-latest`, run 48865303403): all browser tests passed in Chrome and Edge, including TURN; there the selected candidate type was `host`.
 
 ## Not done / unverified
 
