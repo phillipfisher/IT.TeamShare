@@ -12,6 +12,7 @@
     { "path": "packages/distributed-engine" },
     { "path": "packages/replication" },
     { "path": "packages/verification" },
-    { "path": "packages/media" }
+    { "path": "packages/media" },
+    { "path": "packages/player" }
   ]
 }

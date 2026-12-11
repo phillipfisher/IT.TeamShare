@@ -17,7 +17,8 @@
       "@teamshare/distributed-engine": ["./packages/distributed-engine/src/index.ts"],
       "@teamshare/replication": ["./packages/replication/src/index.ts"],
       "@teamshare/verification": ["./packages/verification/src/index.ts"],
-      "@teamshare/media": ["./packages/media/src/index.ts"]
+      "@teamshare/media": ["./packages/media/src/index.ts"],
+      "@teamshare/player": ["./packages/player/src/index.ts"]
     }
   },
   "include": ["packages/*/test", "packages/*/src/*.d.ts", "vitest.config.ts"]

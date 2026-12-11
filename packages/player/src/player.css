@@ -1,0 +1,72 @@
+/*
+ * TeamShare player CSS contract. Class names and data attributes are stable API:
+ *   .ts-player                root; [data-state=loading|ready|playing|paused|error], [data-level]
+ *   .ts-player__video         <video>
+ *   .ts-player__controls      control bar
+ *   .ts-player__play | __seek | __time | __mute | __volume | __quality | __fullscreen
+ *   .ts-player__status        polite live region
+ *   .ts-player__error         alert region (hidden unless an error occurred)
+ *   .ts-download / __progress / __speed / __cancel / __status
+ * Override the custom properties below to theme the player.
+ */
+.ts-player {
+  --ts-bg: #000;
+  --ts-fg: #fff;
+  --ts-accent: #3b82f6;
+  --ts-focus: #facc15;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--ts-bg);
+  color: var(--ts-fg);
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+.ts-player:focus-visible,
+.ts-player button:focus-visible,
+.ts-player input:focus-visible,
+.ts-player select:focus-visible {
+  outline: 3px solid var(--ts-focus);
+  outline-offset: 2px;
+}
+.ts-player__video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.ts-player__controls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem;
+}
+.ts-player__seek {
+  flex: 1;
+  accent-color: var(--ts-accent);
+}
+.ts-player button,
+.ts-player select {
+  min-height: 2rem;
+  min-width: 2rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+.ts-player__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.ts-player__error {
+  padding: 1rem;
+  background: #7f1d1d;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-player * {
+    transition: none !important;
+  }
+}

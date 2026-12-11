@@ -32,4 +32,6 @@ jobs:
           # GitHub-hosted runners ship Chrome (and Edge); fail rather than silently skip browser E2E.
           TEAMSHARE_REQUIRE_BROWSER: "1"
           TEAMSHARE_BROWSERS: chrome,msedge
+          # ffmpeg-static/ffprobe-static are dev dependencies; encoding tests must not skip in CI.
+          TEAMSHARE_REQUIRE_FFMPEG: "1"
       - run: pnpm run licenses:check

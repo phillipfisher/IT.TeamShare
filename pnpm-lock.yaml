@@ -294,6 +294,15 @@ importers:
         specifier: 6.37.0
         version: 6.37.0(bare-buffer@3.7.4)(bare-url@2.7.0)
 
+  packages/player:
+    dependencies:
+      '@teamshare/browser-core':
+        specifier: workspace:*
+        version: link:../browser-core
+      hls.js:
+        specifier: 1.7.5
+        version: 1.7.5
+
   packages/protocol:
     dependencies:
       '@teamshare/cbor':
@@ -1295,6 +1304,9 @@ packages:
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
+
+  hls.js@1.7.5:
+    resolution: {integrity: sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g==}
 
   http-response-object@3.0.2:
     resolution: {integrity: sha512-bqX0XTF6fnXSQcEJ2Iuyr75yVakyjIDCqroJQ/aHfSdlM743Cwqoi2nDYMzLGWUcuTWGWy8AAvOKXTfiv6q9RA==}
@@ -2698,6 +2710,8 @@ snapshots:
   graceful-fs@4.2.12: {}
 
   has-flag@4.0.0: {}
+
+  hls.js@1.7.5: {}
 
   http-response-object@3.0.2:
     dependencies:

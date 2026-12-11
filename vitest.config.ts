@@ -17,6 +17,7 @@ export default defineConfig({
       "@teamshare/replication": src("replication"),
       "@teamshare/verification": src("verification"),
       "@teamshare/media": src("media"),
+      "@teamshare/player": src("player"),
     },
   },
   test: {

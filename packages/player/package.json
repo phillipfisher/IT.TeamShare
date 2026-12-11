@@ -1,0 +1,22 @@
+{
+  "name": "@teamshare/player",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./player.css": "./src/player.css"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@teamshare/browser-core": "workspace:*",
+    "hls.js": "1.7.5"
+  }
+}
