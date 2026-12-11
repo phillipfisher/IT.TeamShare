@@ -15,6 +15,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "@teamshare/cbor": "workspace:*",
     "@teamshare/crypto": "workspace:*"
   }
 }

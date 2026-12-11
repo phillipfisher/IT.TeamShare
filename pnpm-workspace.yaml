@@ -4,4 +4,5 @@ packages:
 
 allowBuilds:
   esbuild: true
+  ffmpeg-static: true
   node-datachannel: true

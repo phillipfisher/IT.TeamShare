@@ -28,6 +28,15 @@ export interface Encryption {
   keyEpoch: number;
 }
 
+/** One logical file inside a multi-file publication; its chunks never share bytes with another file. */
+export interface FileEntry {
+  path: string;
+  contentType: string;
+  size: number;
+  firstChunk: number;
+  chunkCount: number;
+}
+
 export interface Manifest {
   creator: Uint8Array;
   publication: string;
@@ -39,6 +48,8 @@ export interface Manifest {
   chunksRoot: Uint8Array;
   encryption: Encryption | null;
   createdAt: number;
+  /** Present for multi-file publications (HLS packages, file bundles). */
+  files?: FileEntry[];
 }
 
 export interface CatalogEntry {

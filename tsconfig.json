@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "packages/cbor" },
     { "path": "packages/crypto" },
     { "path": "packages/protocol" },
     { "path": "packages/storage" },

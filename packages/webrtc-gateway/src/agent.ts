@@ -13,6 +13,19 @@ export const STATUS_MISSING = 0;
 export const STATUS_DATA = 1;
 const HIGH_WATER = 1024 * 1024;
 
+/** Domain for the Agent's signature binding its Ed25519 identity to the DTLS fingerprints. */
+export const ANSWER_DOMAIN = "teamshare/v1/webrtc-answer";
+
+/** Normalized "sha-256 AB:CD:..." from an SDP, or null. */
+export function sdpFingerprint(sdp: string): string | null {
+  const m = /a=fingerprint:(\S+) ([0-9A-Fa-f:]+)/.exec(sdp);
+  return m ? `${(m[1] as string).toLowerCase()} ${(m[2] as string).toUpperCase()}` : null;
+}
+
+export function answerProofMessage(answerFp: string, offerFp: string): Uint8Array {
+  return new TextEncoder().encode(`${answerFp}|${offerFp}`);
+}
+
 export interface ChunkSource {
   get(idHex: string): Promise<Uint8Array | null>;
 }
@@ -122,7 +135,17 @@ export async function startWebRtcAgent(opts: AgentOptions): Promise<WebRtcAgent>
       });
       peers.set(from, pc);
       stats.peers++;
-      pc.onLocalDescription((sdp, type) => signal(from, { kind: type, sdp }));
+      const offerFp = sdpFingerprint(data.sdp);
+      pc.onLocalDescription((sdp, type) => {
+        const answerFp = sdpFingerprint(sdp);
+        const proof =
+          answerFp && offerFp
+            ? toHex(
+                sign(ANSWER_DOMAIN, answerProofMessage(answerFp, offerFp), opts.identity.secretKey),
+              )
+            : undefined;
+        signal(from, { kind: type, sdp, proof });
+      });
       pc.onLocalCandidate((candidate, mid) => signal(from, { kind: "candidate", candidate, mid }));
       pc.onDataChannel((dc) => serve(dc));
       pc.onStateChange((state) => {

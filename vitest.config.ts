@@ -6,6 +6,7 @@ const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`,
 export default defineConfig({
   resolve: {
     alias: {
+      "@teamshare/cbor": src("cbor"),
       "@teamshare/crypto": src("crypto"),
       "@teamshare/protocol": src("protocol"),
       "@teamshare/storage": src("storage"),

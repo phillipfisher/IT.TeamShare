@@ -7,6 +7,7 @@
     "declaration": false,
     "rootDir": ".",
     "paths": {
+      "@teamshare/cbor": ["./packages/cbor/src/index.ts"],
       "@teamshare/crypto": ["./packages/crypto/src/index.ts"],
       "@teamshare/protocol": ["./packages/protocol/src/index.ts"],
       "@teamshare/storage": ["./packages/storage/src/index.ts"],

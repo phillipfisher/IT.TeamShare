@@ -1,4 +1,8 @@
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { blake2b } from "@noble/hashes/blake2.js";
+
+export * from "./manifest.js";
+export * from "./fetcher.js";
 
 /** Must match @teamshare/webrtc-gateway. */
 const RESPONSE_HEADER = 6;
@@ -27,6 +31,41 @@ export interface PeerOptions {
   /** "relay" forces TURN; used to test the relay path and disabled-direct configurations. */
   iceTransportPolicy?: RTCIceTransportPolicy;
   connectTimeoutMs?: number;
+  /**
+   * Require the Agent to prove its pinned Ed25519 identity by signing the DTLS fingerprints, so a
+   * malicious signaling server cannot substitute itself. Default true.
+   */
+  verifyIdentity?: boolean;
+}
+
+const ANSWER_DOMAIN = "teamshare/v1/webrtc-answer";
+
+function sdpFingerprint(sdp: string): string | null {
+  const m = /a=fingerprint:(\S+) ([0-9A-Fa-f:]+)/.exec(sdp);
+  return m ? `${(m[1] as string).toLowerCase()} ${(m[2] as string).toUpperCase()}` : null;
+}
+
+/** Checks the Agent's signature over "answerFingerprint|offerFingerprint". */
+export function verifyAnswerProof(
+  agentKeyHex: string,
+  offerSdp: string,
+  answerSdp: string,
+  proofHex: string | undefined,
+): boolean {
+  const a = sdpFingerprint(answerSdp);
+  const o = sdpFingerprint(offerSdp);
+  if (!a || !o || !proofHex || !/^[0-9a-f]{128}$/.test(proofHex)) return false;
+  const msg = new TextEncoder().encode(`${a}|${o}`);
+  const d = new TextEncoder().encode(ANSWER_DOMAIN);
+  const full = new Uint8Array(1 + d.length + msg.length);
+  full[0] = d.length;
+  full.set(d, 1);
+  full.set(msg, 1 + d.length);
+  try {
+    return ed25519.verify(fromHex(proofHex), full, fromHex(agentKeyHex), { zip215: false });
+  } catch {
+    return false;
+  }
 }
 
 export interface PeerStats {
@@ -115,6 +154,7 @@ export class AgentPeer {
       };
       const queued: RTCIceCandidate[] = [];
       let wsOpen = false;
+      let offerSdp = "";
       pc.onicecandidate = (e) => {
         if (!e.candidate) return;
         if (wsOpen)
@@ -132,12 +172,13 @@ export class AgentPeer {
         const msg = JSON.parse(text) as {
           t: string;
           reason?: string;
-          data?: { kind: string; sdp?: string; candidate?: string; mid?: string };
+          data?: { kind: string; sdp?: string; candidate?: string; mid?: string; proof?: string };
         };
         if (msg.t === "welcome") {
           wsOpen = true;
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
+          offerSdp = offer.sdp ?? "";
           send({ kind: "offer", sdp: offer.sdp });
           for (const c of queued.splice(0))
             send({ kind: "candidate", candidate: c.candidate, mid: c.sdpMid });
@@ -146,9 +187,16 @@ export class AgentPeer {
         } else if (msg.t === "signal" && msg.data) {
           const d = msg.data;
           if (d.kind === "busy") finish(new Error("agent busy"));
-          else if (d.kind === "answer" && d.sdp)
+          else if (d.kind === "answer" && d.sdp) {
+            if (
+              opts.verifyIdentity !== false &&
+              !verifyAnswerProof(opts.agentKey, offerSdp, d.sdp, d.proof)
+            ) {
+              finish(new Error("agent identity proof failed"));
+              return;
+            }
             await pc.setRemoteDescription({ type: "answer", sdp: d.sdp });
-          else if (d.kind === "candidate" && d.candidate) {
+          } else if (d.kind === "candidate" && d.candidate) {
             await pc
               .addIceCandidate({ candidate: d.candidate, sdpMid: d.mid ?? "0" })
               .catch(() => undefined);
@@ -228,14 +276,24 @@ export class AgentPeer {
   }
 
   /** Requests raw object bytes. Callers must verify the hash; `limit` bounds memory per response. */
-  request(objHex: string, limit: number, timeoutMs = 15_000): Promise<Uint8Array | null> {
+  request(
+    objHex: string,
+    limit: number,
+    timeoutMs = 15_000,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array | null> {
     if (this.closedError) return Promise.reject(this.closedError);
+    if (signal?.aborted) return Promise.reject(new Error("aborted"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => this.settle(id)?.reject(new Error("request timeout")),
         timeoutMs,
       );
+      // A cancelled request is dropped locally; any late response pieces are ignored.
+      signal?.addEventListener("abort", () => this.settle(id)?.reject(new Error("aborted")), {
+        once: true,
+      });
       this.pending.set(id, { resolve, reject, parts: [], size: 0, limit, timer });
       this.dc.send(JSON.stringify({ id, obj: objHex }));
     });
