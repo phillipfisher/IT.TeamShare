@@ -1,4 +1,4 @@
-﻿name: srt-debug
+name: srt-debug
 on: workflow_dispatch
 jobs:
   d:
@@ -9,3 +9,5 @@ jobs:
         with: { node-version: 24 }
       - run: npx --yes pnpm@12.29.0 install --frozen-lockfile
       - run: node scratch-srt/srt-debug.mjs
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && ffmpeg -hide_banner -protocols | grep -w srt
+      - run: FF=/usr/bin/ffmpeg node scratch-srt/srt-debug.mjs
