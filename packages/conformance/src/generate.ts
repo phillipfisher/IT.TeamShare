@@ -9,6 +9,8 @@ import {
   objectId,
   preparePublication,
   signObject,
+  type CatalogCheckpoint,
+  type Signed,
   type CatalogEntry,
   type Delegation,
   type Manifest,
@@ -107,6 +109,19 @@ export function buildFixtures(): Fixtures {
   const flipped = mTamper.slice();
   flipped[flipped.length - 1] = (flipped[flipped.length - 1] as number) ^ 1;
 
+  const checkpoint = signObject<CatalogCheckpoint>(
+    "catalog-checkpoint",
+    {
+      creator: root.publicKey,
+      seq: 3,
+      head: h3,
+      at: NOW,
+      publications: [{ publication: "pub-2", manifestHash: objectId(s2.m as Signed<Manifest>) }],
+      tombstones: ["pub-1"],
+    },
+    server,
+  );
+
   const cbor: Fixtures["cbor"] = [
     { name: "zero", value: 0, hex: "00" },
     { name: "uint-1000", value: 1000, hex: "1903e8" },
@@ -137,6 +152,12 @@ export function buildFixtures(): Fixtures {
       { name: "manifest valid", type: "manifest", hex: toHex(mTamper), valid: true },
       { name: "manifest tampered", type: "manifest", hex: toHex(flipped), valid: false },
       { name: "wrong type tag", type: "catalog-entry", hex: toHex(mTamper), valid: false },
+      {
+        name: "catalog checkpoint valid",
+        type: "catalog-checkpoint",
+        hex: toHex(encodeSigned(checkpoint)),
+        valid: true,
+      },
     ],
     replays: [
       {
@@ -168,6 +189,11 @@ export function buildFixtures(): Fixtures {
           step(s3, "ok"),
           step(mk("pub-1", "publish", 4, h3), "tombstoned"),
         ],
+      },
+      {
+        ...base,
+        name: "second publish of a committed id",
+        steps: [step(s1, "ok"), step(mk("pub-1", "publish", 2, h1), "duplicate")],
       },
       {
         ...base,

@@ -117,6 +117,7 @@ HMAC bound to the user. Bearer requests skip CSRF, but a foreign `Origin` is sti
 | GET `/dashboard/` (+ `.js`, `.css`)              | none (data needs auth) | static dashboard                                                                        |
 | GET `/api/trust`                                 | none, CORS `*`         | creator root, delegations, revocations (base64 signed objects)                          |
 | GET `/api/catalog?since=N`                       | none, CORS `*`         | signed catalog entries `{seq, entry(b64)}` (≤1000), head                                |
+| GET `/api/catalog/checkpoint`                   | none, CORS `*`         | signed `catalog-checkpoint` (CBOR) for replica bootstrap; see `docs/PROTOCOL.md` ?5         |
 | GET `/api/publications`, `/api/publications/:id` | none, CORS `*`         | public (pre-release) metadata incl. `released`                                          |
 | GET `/api/manifests/:id`                         | none, CORS `*`         | signed manifest (CBOR); 404 after tombstone                                             |
 | GET `/api/assignments`                           | none                   | current signed replication assignment (CBOR)                                            |
