@@ -290,7 +290,7 @@ export class LiveSession {
       const u = new URL(s.ingestUrl);
       const ready = await srtListening(u.hostname.replace(/^\[|\]$/g, ""), Number(u.port), 15_000);
       if (!ready) {
-        const why = s.warnings.slice(-3).join("; ");
+        const why = [...s.warnings].slice(-3).join("; ");
         await s.destroy();
         throw new Error(
           `SRT listener did not start (FFmpeg built without libsrt?)${why ? `: ${why}` : ""}`,
