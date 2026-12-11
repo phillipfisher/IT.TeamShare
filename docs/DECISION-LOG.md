@@ -16,3 +16,4 @@
 | D-12 | 2026-12-11 | Production TURN is an external coturn using the relay's shared-secret REST credentials; `node-turn` stays dev/test only (it crashes on malformed 3-byte datagrams) | Engineering (Phase 7) |
 | D-13 | 2026-12-11 | Container images (agent, relay, publisher-server): non-root; amd64 built and smoke-tested in CI on every push, x64 + ARM64 built on tags; pushed to GHCR (free for public repos) only for `v*` tags | Engineering (Phase 8) |
 | D-14 | 2026-12-11 | Replication uses two-step holding release so a stale replica claim can never delete below target | Engineering (Phase 4) |
+| D-15 | 2026-12-11 | Interim D-3 handling: Publisher Server enforces `maxTokenAge` plus an optional fail-closed revalidation hook until the CMS offers revocation/`aud`; keys withheld from everyone (including admins) before release | Engineering (Phase 5) |
