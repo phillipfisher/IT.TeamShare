@@ -1,4 +1,4 @@
-﻿# TeamShare pre-release
+# TeamShare pre-release
 
 Early development snapshot. **Not production ready** and not launch-ready. See
 `docs/phase8/PHASE8-REPORT.md` for the launch blockers.
