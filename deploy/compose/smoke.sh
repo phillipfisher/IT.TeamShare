@@ -154,6 +154,9 @@ done
 log "enrolling ${#AGENTS[@]} Agents with the root-signed demo invitation"
 dc exec -T publisher-server cat /run/teamshare-demo/invitation.json >"$WORK/invitation.json"
 jq -c '{creator, name, publisherKey, signed: (.sig != null)}' "$WORK/invitation.json"
+DHT_KEY="$(curl -fsS "${AUTH[@]}" "$API/api/dashboard" | jq -r .dhtKey)"
+[ "$(jq -r .publisherKey "$WORK/invitation.json")" = "$DHT_KEY" ] ||
+  fail "invitation publisherKey is not the Publisher Server DHT key ($DHT_KEY)"
 declare -A AGENT_ID
 for a in "${AGENTS[@]}"; do
   dc exec -T "$a" sh -c 'cat > /data/invitation.json' <"$WORK/invitation.json"
@@ -209,7 +212,8 @@ while :; do
   sleep 5
 done
 curl -fsS "${AUTH[@]}" "$API/api/dashboard" |
-  jq -c '{seeding, agents, warnings, publications: [.publications[] | {publication, verifiedReplicas, ready}]}'
+  jq -c '{dhtKey, seeding, agents, warnings, publications: [.publications[] | {publication, verifiedReplicas, ready}]}' ||
+  true
 
 # ---------------------------------------------------------------- fetch back from an Agent
 log "fetching every chunk of the file from Agents over HyperDHT and comparing hashes"
