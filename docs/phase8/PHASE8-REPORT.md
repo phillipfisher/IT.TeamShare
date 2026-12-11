@@ -71,11 +71,13 @@ These numbers come from the phase reports. They are not capacity guarantees.
 4. CMS integration: the ADR-005 endpoints (key release, rewards, role claim) need approval and
    implementation in the CMS repos. A test fixture is used today.
 5. Agent-to-Agent live replication over Holepunch, a live dashboard and an OBS client test.
-6. Relay state persistence and coturn deployment tests.
+6. Coturn deployment tests. Relay state now persists under `TEAMSHARE_RELAY_DATA_DIR`; see
+   `docs/phase7/RELAY.md`.
 7. Phase 7 storage challenges are not wired into the Agent. Dual-network migration is not in the
    Agent.
-8. Memory: `packageHls` holds whole packages in memory, so large-file memory bounds are unmet for
-   packaging.
+8. Browser-side memory for multi-GB downloads is unmeasured. Publisher packaging and live
+   archives now stream with bounded memory (1 GB input: about 73 MB peak RSS growth; see
+   `docs/phase3/PHASE3-REPORT.md`).
 9. Spec §10 operating thresholds are still engineering proposals.
 10. Sampled replica verification can pass a mostly complete Agent until its next recheck.
 
