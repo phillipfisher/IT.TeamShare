@@ -81,6 +81,20 @@ export interface RelayConfig {
     statsRegion?: "af" | "an" | "as" | "eu" | "na" | "oc" | "sa";
   };
   analytics?: { enabled: boolean };
+  /**
+   * Directory for crash-safe persistent state (receipts/replay protection, challenge tokens and
+   * outcomes, stats reports and opt-outs, creator analytics, TURN usage) and, if no operator seed
+   * is configured, a generated operator seed. Env TEAMSHARE_RELAY_DATA_DIR. Unset = in memory only.
+   */
+  dataDir?: string;
+  state?: {
+    /** Compact the append-only log into the snapshot above this size (default 16 MiB). */
+    maxLogBytes?: number;
+    /** fsync interval for non-security records and TURN usage saves (default 2000 ms). */
+    flushIntervalMs?: number;
+    /** Newest analytics events kept per creator (default 100000). */
+    maxAnalyticsEventsPerCreator?: number;
+  };
 }
 
 /** Reads `NAME` or, if unset, the file named by `NAME_FILE` (Docker/Kubernetes secrets). */
@@ -118,7 +132,10 @@ export function loadConfig(
     ...(base.contribution ? { contribution: base.contribution } : {}),
     ...(base.publicStats ? { publicStats: base.publicStats } : {}),
     ...(base.analytics ? { analytics: base.analytics } : {}),
+    ...(base.state ? { state: base.state } : {}),
   };
+  const dataDir = env.TEAMSHARE_RELAY_DATA_DIR || base.dataDir;
+  if (dataDir) cfg.dataDir = dataDir;
   const httpPort = envInt(env.TEAMSHARE_RELAY_HTTP_PORT);
   if (httpPort !== undefined) cfg.http.port = httpPort;
   const seed = secretFromEnv("TEAMSHARE_RELAY_OPERATOR_SEED", env) ?? base.operatorSeed;

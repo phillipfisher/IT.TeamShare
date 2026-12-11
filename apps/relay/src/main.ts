@@ -14,7 +14,8 @@ Secrets (env, or *_FILE pointing at a file):
   TEAMSHARE_RELAY_TURN_SECRET        TURN REST shared secret (>=16 chars; same as coturn's)
   TEAMSHARE_RELAY_TURN_ACCESS_TOKEN  optional bearer token required to obtain TURN credentials
   TEAMSHARE_RELAY_ADMIN_TOKEN        bearer token for challenge-token/issuance endpoints
-Overrides: TEAMSHARE_RELAY_PUBLIC_HOST, TEAMSHARE_RELAY_REGION, TEAMSHARE_RELAY_HTTP_PORT`;
+Overrides: TEAMSHARE_RELAY_PUBLIC_HOST, TEAMSHARE_RELAY_REGION, TEAMSHARE_RELAY_HTTP_PORT
+State:     TEAMSHARE_RELAY_DATA_DIR  crash-safe state directory (unset: in memory only)`;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);

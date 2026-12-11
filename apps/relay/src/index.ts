@@ -13,7 +13,20 @@ export {
   type TurnService,
   type TurnServiceOptions,
   type TurnStats,
+  type TurnPersistedState,
 } from "./turn.js";
+export {
+  RelayState,
+  type RelayStateOptions,
+  type RelayStateTargets,
+  type StateRecord,
+} from "./state.js";
+export {
+  StateFiles,
+  readStateFile,
+  loadOrCreateSeed,
+  STATE_FORMAT_VERSION,
+} from "./persistence.js";
 export {
   createPeerPolicy,
   canonicalIp,
@@ -51,6 +64,7 @@ export {
 export { ContributionService, toB64, fromB64, type ContributionOptions } from "./contribution.js";
 export {
   PublicStatsCollector,
+  sanitizePlaybackEvent,
   CreatorAnalyticsHub,
   relayStatsReport,
   signStatsOptOut,

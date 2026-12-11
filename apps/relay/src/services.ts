@@ -14,6 +14,8 @@ import { ContributionService } from "./contribution.js";
 import { coturnConfig } from "./coturn.js";
 import { startDhtNode, type DhtNode } from "./dht.js";
 import { startHttpApi, type HttpApi } from "./http-api.js";
+import { loadOrCreateSeed } from "./persistence.js";
+import { RelayState } from "./state.js";
 import { startSignalingService, type SignalingService } from "./signaling-gate.js";
 import { CreatorAnalyticsHub, PublicStatsCollector, relayStatsReport } from "./stats.js";
 import { startTurnService, type TurnService } from "./turn.js";
@@ -31,6 +33,8 @@ export interface RelayServices {
   contribution: ContributionService | null;
   stats: PublicStatsCollector | null;
   analytics: CreatorAnalyticsHub | null;
+  /** Persistent state (null unless cfg.dataDir is set). */
+  state: RelayState | null;
   /** coturn config matching this relay's TURN secret/realm (external mode), else null. */
   coturnConfig(): string | null;
   close(): Promise<void>;
@@ -46,6 +50,11 @@ function operatorKey(cfg: RelayConfig, log: (m: string) => void): KeyPair {
     if (!/^[0-9a-f]{64}$/i.test(cfg.operatorSeed))
       throw new Error("operator seed must be 32 bytes of hex");
     return keyPairFromSeed(fromHex(cfg.operatorSeed.toLowerCase()));
+  }
+  if (cfg.dataDir) {
+    const { seed, created } = loadOrCreateSeed(cfg.dataDir);
+    if (created) log(`relay: no operator seed configured; generated one in ${cfg.dataDir}`);
+    return keyPairFromSeed(fromHex(seed));
   }
   log("relay: no operator seed configured; using an ephemeral operator identity");
   return generateKeyPair();
@@ -86,7 +95,10 @@ export async function startRelayServices(
   rt: RelayRuntimeOptions = {},
 ): Promise<RelayServices> {
   const log = rt.log ?? (() => undefined);
-  const clock = rt.clock ?? Date.now;
+  const baseClock = rt.clock ?? Date.now;
+  // During state restore the clock reports each record's original acceptance time.
+  let replayAt: number | null = null;
+  const clock = (): number => replayAt ?? baseClock();
   const dev = cfg.development ?? false;
   const operator = operatorKey(cfg, log);
   const started: { close(): Promise<void> }[] = [];
@@ -96,6 +108,11 @@ export async function startRelayServices(
   };
 
   try {
+    const state = cfg.dataDir
+      ? RelayState.open(cfg.dataDir, { ...cfg.state, log, clock: baseClock })
+      : null;
+    if (state) started.push(state);
+
     let dht: DhtNode | null = null;
     if (cfg.dht?.enabled) {
       dht = await startDhtNode({
@@ -145,6 +162,7 @@ export async function startRelayServices(
         log(
           "relay: embedded node-turn is a development/test TURN server; use coturn in production",
         );
+        const turnInitial = state?.turnState();
         turn = await startTurnService({
           secret: t.secret,
           ...(t.realm ? { realm: t.realm } : {}),
@@ -157,6 +175,7 @@ export async function startRelayServices(
           ...(t.quotas ? { quotas: t.quotas } : {}),
           peerPolicy: { ...(dev ? { allowPrivatePeers: true } : {}), ...t.peerPolicy },
           maxCredentialTtlSeconds: ttl,
+          ...(turnInitial ? { initialState: turnInitial } : {}),
           clock,
           log,
         });
@@ -188,6 +207,13 @@ export async function startRelayServices(
         })
       : null;
     const analytics = cfg.analytics?.enabled ? new CreatorAnalyticsHub({ clock }) : null;
+
+    if (state) {
+      state.restore({ contribution, stats, analytics, turn }, (at) => {
+        replayAt = at;
+      });
+      state.attach();
+    }
 
     let announcer: Announcer | null = null;
     const capacity = cfg.announcements?.capacity ?? { maxSessions: 1000, bandwidthMbps: 100 };
@@ -320,6 +346,7 @@ export async function startRelayServices(
       contribution,
       stats,
       analytics,
+      state,
       coturnConfig: () => coturnConfigFor(cfg),
       close: closeAll,
     };

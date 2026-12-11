@@ -58,8 +58,17 @@ export interface TurnServiceOptions {
   maxCredentialTtlSeconds?: number;
   /** Optional strict mode: allocations/peers/bytes must also pass a signaling-registered session. */
   authorizer?: TurnRelayAuthorizer;
+  /** Usage and counters restored from disk (see exportState). */
+  initialState?: TurnPersistedState;
   clock?: () => number;
   log?: (msg: string) => void;
+}
+
+/** Persistable TURN state: per-scope byte usage until the scope's credential expires, and counters. */
+export interface TurnPersistedState {
+  /** [scope, relayed bytes, credential expiry (unix seconds)]. */
+  usage: [string, number, number][];
+  stats: Partial<Omit<TurnStats, "allocations">>;
 }
 
 export interface TurnStats {
@@ -84,6 +93,8 @@ export interface TurnService {
   stats: TurnStats;
   /** Bytes relayed so far for a credential scope. */
   usage(scope: string): number;
+  /** Usage of unexpired scopes and lifetime counters; also prunes expired scopes from memory. */
+  exportState(): TurnPersistedState;
   checkPeer(address: string): PolicyResult;
   close(): Promise<void>;
 }
@@ -160,9 +171,31 @@ export async function startTurnService(opts: TurnServiceOptions): Promise<TurnSe
     rateLimited: 0,
   };
   const usage = new Map<string, number>();
+  const scopeExpiry = new Map<string, number>();
   const live = new Map<NodeTurnAllocation, AllocState>();
   const pendingByScope = new Map<string, number>();
   const requestLimiter = new RateLimiter(q.requestsPerIpPerMinute, 60_000, clock);
+
+  const restoredAtSec = Math.floor(clock() / 1000);
+  for (const entry of opts.initialState?.usage ?? []) {
+    if (!Array.isArray(entry)) continue;
+    const [scope, bytes, exp] = entry;
+    if (
+      typeof scope !== "string" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      !Number.isSafeInteger(exp) ||
+      exp <= restoredAtSec
+    )
+      continue;
+    usage.set(scope, bytes);
+    scopeExpiry.set(scope, exp);
+  }
+  for (const [k, v] of Object.entries(opts.initialState?.stats ?? {})) {
+    const key = k as keyof TurnStats;
+    if (key !== "allocations" && key in stats && Number.isSafeInteger(v) && (v as number) >= 0)
+      stats[key] += v as number;
+  }
 
   const server = new NodeTurnServer({
     listeningPort: opts.port,
@@ -280,6 +313,7 @@ export async function startTurnService(opts: TurnServiceOptions): Promise<TurnSe
         bucket: new TokenBucket(q.maxBpsPerAllocation, clock),
       };
       live.set(value, st);
+      if (u) scopeExpiry.set(u.scope, Math.max(scopeExpiry.get(u.scope) ?? 0, u.expiresAt));
       stats.allocations = live.size;
       stats.allocationsCreated++;
       const cap = Math.max(
@@ -521,6 +555,21 @@ export async function startTurnService(opts: TurnServiceOptions): Promise<TurnSe
     url: `turn:${hostPart}:${port}?transport=udp`,
     stats,
     usage: (scope) => usage.get(scope) ?? 0,
+    exportState() {
+      const now = nowSec();
+      const liveScopes = new Set([...live.values()].map((s) => s.scope));
+      const out: [string, number, number][] = [];
+      for (const [scope, bytes] of usage) {
+        const exp = scopeExpiry.get(scope) ?? 0;
+        if (exp <= now && !liveScopes.has(scope)) {
+          usage.delete(scope);
+          scopeExpiry.delete(scope);
+        } else out.push([scope, bytes, exp]);
+      }
+      const counters: Partial<TurnStats> = { ...stats };
+      delete counters.allocations;
+      return { usage: out, stats: counters };
+    },
     checkPeer: policy,
     async close() {
       for (const a of [...live.keys()]) terminate(a);

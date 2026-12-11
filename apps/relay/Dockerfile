@@ -8,6 +8,8 @@
 # Production TURN is an external coturn container sharing TEAMSHARE_RELAY_TURN_SECRET; generate
 # its config with: docker run --rm ... teamshare/relay --print-coturn-config -
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64.
+# Persistent state (receipts/replay protection, opt-outs, analytics, TURN usage and, if no
+# operator seed is supplied, the generated operator seed) lives in /data: mount a volume there.
 
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
@@ -21,12 +23,16 @@ FROM node:24-bookworm-slim AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /config
+ && mkdir -p /config /data \
+ && chown node:node /data \
+ && chmod 700 /data
 ENV NODE_ENV=production \
-    TEAMSHARE_RELAY_CONFIG=/config/relay.json
+    TEAMSHARE_RELAY_CONFIG=/config/relay.json \
+    TEAMSHARE_RELAY_DATA_DIR=/data
 WORKDIR /app
 COPY --from=build --chown=root:root /out /app
 COPY --chown=root:root apps/relay/relay.example.json /config/relay.json
+VOLUME ["/data"]
 USER node
 # HTTP API, signaling (TCP), embedded dev TURN (UDP), HyperDHT bootstrap (UDP).
 EXPOSE 8080/tcp 8443/tcp 3478/udp 49737/udp

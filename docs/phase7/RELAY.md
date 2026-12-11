@@ -8,7 +8,7 @@ integration is a separate step; `apps/agent` is unchanged).
 All cryptographic primitives come from `@teamshare/verification` (see `VERIFICATION.md`): service
 announcements, `InfrastructurePool`, `LocalReputation`, `TurnCredentialIssuer`/`TurnRelayAuthorizer`,
 `StorageVerifier`, `ReceiptLedger`, `ContributionScorer`, stats reports and `CreatorAnalytics`.
-The relay adds networking, policy enforcement, persistence-free orchestration and HTTP endpoints.
+The relay adds networking, policy enforcement, orchestration, crash-safe state persistence and HTTP endpoints.
 
 > Status: tested on localhost only (real UDP/TCP/WebSocket/HyperDHT sockets). No internet-scale,
 > multi-network or abuse testing has been done. Not production-ready.
@@ -26,6 +26,7 @@ The relay adds networking, policy enforcement, persistence-free orchestration an
 | Contribution           | `src/contribution.ts`      | Storage challenges (token based), receipt ingestion, confidence.                                                                                                                                                                                                                          |
 | Stats/analytics        | `src/stats.ts`             | Voluntary public stats with opt-out; creator-controlled analytics.                                                                                                                                                                                                                        |
 | HTTP API               | `src/http-api.ts`          | All HTTP endpoints, per-IP rate limits, bounded bodies.                                                                                                                                                                                                                                   |
+| Persistence            | `src/state.ts`, `persistence.ts` | Snapshot + append-only journal under `dataDir`; replayed at startup. See [Persistent state](#persistent-state).                                                                                                                                                                          |
 | Orchestration          | `src/services.ts`          | `startRelayServices(cfg, {log, clock})` → `RelayServices` (`close()` tears everything down).                                                                                                                                                                                              |
 | CLI / config           | `src/main.ts`, `config.ts` | `--config`, `--print-coturn-config <file or ->`, env/`*_FILE` secrets, SIGINT/SIGTERM shutdown.                                                                                                                                                                                           |
 | STUN/TURN test client  | `src/stun.ts`              | Minimal RFC 5389/5766 client used by tests and the TURN health probe.                                                                                                                                                                                                                     |
@@ -65,6 +66,7 @@ JSON file (`--config`, or `TEAMSHARE_RELAY_CONFIG`) plus environment. See
 | `TEAMSHARE_RELAY_TURN_ACCESS_TOKEN` / `_FILE`            | Optional bearer token required to obtain TURN credentials.                    |
 | `TEAMSHARE_RELAY_ADMIN_TOKEN` / `_FILE`                  | Bearer token for challenge-token upload and issuance; admin routes are disabled if unset. |
 | `TEAMSHARE_RELAY_PUBLIC_HOST`, `_REGION`, `_HTTP_PORT`   | Overrides.                                                                    |
+| `TEAMSHARE_RELAY_DATA_DIR` (config `dataDir`)            | Persistent state directory (Docker image: `/data`). Unset = in memory only.   |
 
 `development: true` lets announcements carry private endpoints and lets TURN relay to private peers
 (never the relay's own address). It must never be set on a public deployment.
@@ -72,6 +74,57 @@ JSON file (`--config`, or `TEAMSHARE_RELAY_CONFIG`) plus environment. See
 Docker: `docker build -f apps/relay/Dockerfile -t teamshare/relay .` (multi-stage,
 `node:24-bookworm-slim`, runs as `node`, tini, healthcheck on `/v1/health`, no secrets baked in).
 The glibc base is required because `@teamshare/webrtc-gateway` loads `node-datachannel`.
+The image sets `TEAMSHARE_RELAY_DATA_DIR=/data` and declares `VOLUME /data` (owned by `node`,
+mode 700); mount a named volume there (the compose demo uses `relay-data`).
+
+## Persistent state
+
+With `dataDir` set, everything the relay must remember across restarts is written to that
+directory (Node built-ins only, no native dependencies):
+
+| File          | Content                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `state.snap`  | Compacted snapshot, replaced atomically (write `state.snap.tmp`, fsync, rename, directory fsync on POSIX).      |
+| `state.log`   | Append-only journal of changes since the snapshot.                                                              |
+| `operator.seed` | Generated operator seed (mode 600), only if no seed is configured, so the operator id and the contribution verifier key stay stable. |
+
+What is persisted: accepted receipts (receipt-id replay protection and per-pair counters), challenge
+token uploads and consumptions (a consumed token is never re-issued), challenge outcomes (scorer and
+local reputation), public-stats reports (latest per reporter, until expiry) and opt-outs, creator
+analytics settings (including `disabled` tombstones) and events (whitelisted fields only, within the
+creator's retention, newest 100 000 per creator), and embedded-TURN per-credential byte usage (until
+the credential expires) plus lifetime counters.
+
+Not persisted (by design): outstanding storage challenges (a response after a restart is rejected as
+"unknown or already used challenge", i.e. it fails closed and is not counted), signaling sessions,
+live TURN allocations, nonces, rate-limiter windows and announcements (re-signed at startup).
+
+Format and crash safety:
+
+- Every line is `<first 16 hex of SHA-256(json)>\t<json>\n`; each file starts with a header line
+  `{h, v, gen}`. A line with a bad checksum, bad JSON or no trailing newline (torn write) is skipped
+  and counted; startup logs `relay: WARNING state <dir>: ...` and continues with every valid record.
+  Unreadable files (e.g. permissions) and a newer state format version are fatal.
+- Security-relevant records (receipts, tokens, token use, outcomes, opt-outs, analytics settings)
+  are fsynced before the HTTP response; stats reports and analytics events are fsynced within
+  `state.flushIntervalMs` (default 2 s); TURN usage is saved at that interval and on shutdown.
+- Records are replayed through the same validation code at their original acceptance time, so the
+  restored state equals the pre-restart state.
+- At startup (after replay) and whenever `state.log` exceeds `state.maxLogBytes` (default 16 MiB),
+  the snapshot is rewritten from the in-memory model and a new, empty log with the next generation
+  is started. A log whose generation is older than the snapshot's (crash between the two renames)
+  is ignored, so nothing is applied twice. Opt-outs and analytics settings changes trigger a
+  compaction within about 1 s so deleted data leaves the files.
+- State of a feature that is currently disabled in the config is carried over unchanged.
+
+Bounds: the log is bounded by `maxLogBytes`; the snapshot is bounded by the in-memory limits
+(receipt ledger 1 000 000 receipts, 100 000 tokens, stats reporters 100 000, analytics creators
+10 000 x 100 000 events). Challenge outcomes are, as in memory, not capped. Replay re-verifies
+every signature, so startup time grows with the number of stored receipts.
+
+One relay process per data directory: there is no cross-process lock. Back up by copying the
+directory while the relay is stopped (or copy `state.snap` then `state.log`; a torn copy is
+recovered as described above).
 
 ## TURN: node-turn evaluation and production recommendation
 
@@ -124,11 +177,11 @@ that way). Keep coturn's default of not relaying to loopback peers.
 - **Announcement publication.** The relay refuses to sign announcements that would not validate (e.g. private endpoints outside development). Signaling is announced only with a `wss://`/`https://` URL. DHT records are mutable records keyed by a per-service key derived from the operator secret; `seq` equals the announcement sequence so older records cannot overwrite newer ones.
 - **Contribution verification.** The relay never holds content; challenges come from single-use tokens uploaded by a party that holds the bytes (admin endpoint; a leaked token lets an agent answer without data). Challenge ids are single use; receipts are replay-protected (receipt id, per-pair counters, windows, plausibility); only the relay's own verifier key is trusted by its scorer. Confidence is an economic bound, not proof (see collusion test).
 - **Privacy.** The relay publishes nothing about itself unless `publicStats.optIn`. Collected reports are k-thresholded and bucketed; opt-out deletes and blocks replays. Creator analytics are off until the creator enables them with a root-key signature; `disabled` deletes data and leaves a tombstone so an old "enable" cannot be replayed; summaries require a fresh creator signature (60 s skew).
-- **Secrets.** Env or `*_FILE`; never logged; timing-safe token comparison; TURN credential responses are `no-store`. Nothing is persisted to disk by the relay (all state is in memory and lost on restart, including ledgers and opt-outs; see limitations).
+- **Secrets.** Env or `*_FILE`; never logged; timing-safe token comparison; TURN credential responses are `no-store`. With `dataDir` set, state is persisted with mode 700/600 files; the generated operator seed (only when no seed is configured) is a secret and lives in the data directory.
 
 ## Test evidence
 
-`npx --yes pnpm@12.29.0 exec vitest run apps/relay`: 7 files and 36 tests, all passing on Windows in
+`npx --yes pnpm@12.29.0 exec vitest run apps/relay`: 8 files and 40 tests, all passing on Windows in
 about 5 s. All network tests use real sockets on 127.0.0.1.
 
 | File                     | What it proves                                                                                                                                                                                                                                                                                                                                                       |
@@ -139,6 +192,7 @@ about 5 s. All network tests use real sockets on 127.0.0.1.
 | `signaling.test.ts`      | Real WebSocket through the gate: welcome/list protocol; per-IP and global caps; per-IP connect rate; message cap closes with 1008; idle timeout; byte-flood throttling.                                                                                                                                                                                                 |
 | `services.test.ts`       | `startRelayServices` end to end: announcements over HTTP verified by a client pool (TURN probed with a real STUN binding); HTTP-issued TURN credentials relay real UDP; credential rate limit 429; challenge tokens (admin 401), challenge pass, replay rejected, wrong data fails, tokens exhausted 409; receipt replay 409; stats opt-in/opt-out/forged opt-out/replay after opt-out; analytics off by default, creator-only reads, disable deletes, replayed enable refused. |
 | `collusion.test.ts`      | A 6-agent ring exchanging 50 GB receipts without data scores ≤ 0.2 with all flags; a smarter ring that stores and cites one real chunk is bounded by reciprocity (1/4 weight), the 1 GB per-counterparty cap and diversity, so it stays below an honest agent; verified byte-hours reflect only stored data; self-receipts and replays are refused. |
+| `persistence.test.ts`    | Restarted `startRelayServices` instances (real HTTP/UDP): a pre-restart receipt is rejected as duplicate and its pair counter as rollback; consumed challenge tokens stay consumed and outcomes keep counting; the replayed challenge response fails; opted-out reporter's replayed report is refused; analytics events survive, a disabled creator's data is gone from disk and the old "enable" is refused; no stray viewer field is written; TURN usage survives so the byte quota terminates after the restart; the generated operator id is stable. Corrupted (flipped byte, garbage line, torn tail, random bytes) files: startup warns, recovers the valid records and keeps persisting. Stale log after a crashed compaction is not re-applied. A real `node dist/main.js` process killed with SIGKILL right after acknowledging rejects the receipt replay and keeps the opt-out after restart. |
 | `coturn.test.ts`         | `TurnCredentialIssuer` output equals coturn's REST HMAC; generated config contents and injection checks; external mode issues coturn credentials and announces coturn URIs; env/`*_FILE` secret loading; weak secrets and bad seeds refused.                                                                                                                         |
 
 The CLI was also started manually against a development config. `/v1/health` and
@@ -151,7 +205,7 @@ was **not** built: the Docker daemon was not running in the development environm
 - The bootstrap health probe is not implemented (it is marked skipped). A bootstrap's liveness is only observed by joining.
 - DHT publication needs enough persistent (non-ephemeral) DHT nodes; on a fresh, tiny network the relay logs `Too few nodes responded` and retries at the next interval, while the HTTP mirror keeps working.
 - One relay instance serves one DHT network. ADR-001 dual-network migration is a node (Agent) concern; operators run two relay instances during a migration window.
-- All state (receipts, challenge outcomes, opt-outs, analytics, TURN usage) is in memory and lost on restart. A restarted relay forgets opt-outs; the reporter must re-send them. Persistence is future work.
+- State persistence requires `dataDir` (`TEAMSHARE_RELAY_DATA_DIR`); without it all state is in memory and lost on restart. Up to `state.flushIntervalMs` of stats reports, analytics events and TURN byte usage can be lost on a crash or power failure (receipts, tokens, outcomes, opt-outs and analytics settings are fsynced first). Outstanding challenges are dropped on restart. If the disk write fails after a change was applied in memory, the request fails with 500 but the in-memory state keeps the change until the next restart. Deleted data (opt-outs, disabled analytics) is removed by rewriting the files; the filesystem or backups may still retain old blocks. No cross-process lock; external coturn usage is held by coturn, not the relay.
 - Viewer analytics events are unauthenticated by nature; a client can inflate a creator's counts (bounded by rate limits). Analytics read requests can be replayed within 60 s (read-only).
 - Contribution confidence is not proof. A Sybil star of non-reciprocal fake clients around an agent that really stores a little data is limited only by per-counterparty caps, corroboration and diversity, and rewards must treat the score as advisory. `RewardsBindingVerifier` (CMS rewards association) is CMS-side and not hosted by the relay.
 - Embedded TURN: UDP only, single process, and only the quotas described above. Per-IP limits use the TCP/UDP source address, so CGNAT users share limits. Behind a reverse proxy the HTTP per-IP limiter sees the proxy address (no `X-Forwarded-For` support, intentionally, to avoid spoofing).

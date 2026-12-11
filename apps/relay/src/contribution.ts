@@ -1,4 +1,5 @@
 import { fromHex, toHex, type KeyPair } from "@teamshare/crypto";
+import type { StateRecordInput } from "./state.js";
 import { decode, encode, type CborValue } from "@teamshare/protocol";
 import {
   CHALLENGE_RESPONSE_TYPE,
@@ -59,6 +60,8 @@ export class ContributionService {
   private tokenCount = 0;
   private readonly maxTokens: number;
   private readonly clock: () => number;
+  /** Journal hook (set by the persistence layer): called after every state change. */
+  onRecord: ((r: StateRecordInput) => void) | null = null;
 
   constructor(o: ContributionOptions) {
     this.clock = o.clock ?? Date.now;
@@ -84,26 +87,54 @@ export class ContributionService {
    */
   addTokens(tokens: ChallengeToken[], chunkSize: number): number {
     if (!isInt(chunkSize, 1)) throw new Error("bad chunk size");
-    let added = 0;
-    for (const t of tokens) {
-      if (
-        !isBytes(t.chunkId, 32) ||
-        !isBytes(t.nonce, 32) ||
-        !isBytes(t.expectedProof, 32) ||
-        !isInt(t.offset) ||
-        !isInt(t.length, 1) ||
-        t.offset + t.length > chunkSize
-      )
-        throw new Error("malformed token");
-      if (this.tokenCount >= this.maxTokens) break;
-      const k = toHex(t.chunkId);
-      const list = this.tokens.get(k) ?? [];
-      list.push({ token: t, chunkSize });
-      this.tokens.set(k, list);
-      this.tokenCount++;
-      added++;
+    const added: ChallengeToken[] = [];
+    try {
+      for (const t of tokens) {
+        if (
+          !isBytes(t.chunkId, 32) ||
+          !isBytes(t.nonce, 32) ||
+          !isBytes(t.expectedProof, 32) ||
+          !isInt(t.offset) ||
+          !isInt(t.length, 1) ||
+          t.offset + t.length > chunkSize
+        )
+          throw new Error("malformed token");
+        if (this.tokenCount >= this.maxTokens) break;
+        const k = toHex(t.chunkId);
+        const list = this.tokens.get(k) ?? [];
+        list.push({ token: t, chunkSize });
+        this.tokens.set(k, list);
+        this.tokenCount++;
+        added.push(t);
+      }
+    } finally {
+      if (added.length > 0) this.onRecord?.({ t: "tokens", chunkSize, tokens: toB64(added) });
     }
-    return added;
+    return added.length;
+  }
+
+  /** Current unused tokens grouped by chunk size (for snapshots), in issue order. */
+  exportTokens(batch = 1000): { chunkSize: number; tokens: ChallengeToken[] }[] {
+    const out: { chunkSize: number; tokens: ChallengeToken[] }[] = [];
+    let cur: { chunkSize: number; tokens: ChallengeToken[] } | null = null;
+    for (const list of this.tokens.values())
+      for (const st of list) {
+        if (!cur || cur.chunkSize !== st.chunkSize || cur.tokens.length >= batch) {
+          cur = { chunkSize: st.chunkSize, tokens: [] };
+          out.push(cur);
+        }
+        cur.tokens.push(st.token);
+      }
+    return out;
+  }
+
+  /** Drops the next token for `chunkId` without issuing (state restore of a consumed token). */
+  consumeToken(chunkId: string): boolean {
+    const list = this.tokens.get(chunkId);
+    if (!list?.shift()) return false;
+    this.tokenCount--;
+    if (list.length === 0) this.tokens.delete(chunkId);
+    return true;
   }
 
   tokensAvailable(chunkId: string): number {
@@ -117,6 +148,8 @@ export class ContributionService {
     if (!st) throw new Error("no challenge tokens for chunk");
     this.tokenCount--;
     if (list && list.length === 0) this.tokens.delete(chunkId);
+    // Logged before issuing: a consumed token must never be handed out again, even after restart.
+    this.onRecord?.({ t: "token-use", chunkId });
     return this.verifier.issueFromToken(fromHex(agent), st.token, st.chunkSize);
   }
 
@@ -129,10 +162,16 @@ export class ContributionService {
     );
     const outcome = this.verifier.verify(env);
     if (outcome.chunkId) {
-      this.scorer.addChallengeOutcome(outcome);
-      this.reputation.record(outcome.agent, { success: outcome.ok, latencyMs: outcome.latencyMs });
+      this.restoreOutcome(outcome);
+      this.onRecord?.({ t: "outcome", o: outcome });
     }
     return outcome;
+  }
+
+  /** Applies a challenge outcome to the scorer and reputation (also used by state restore). */
+  restoreOutcome(outcome: ChallengeOutcome): void {
+    this.scorer.addChallengeOutcome(outcome);
+    this.reputation.record(outcome.agent, { success: outcome.ok, latencyMs: outcome.latencyMs });
   }
 
   /** Ingests a client-signed receipt (optionally countersigned by the serving agent). */
@@ -143,7 +182,14 @@ export class ContributionService {
     } catch (e) {
       return { ok: false, reason: `undecodable: ${(e as Error).message}` };
     }
-    return this.ledger.submit(env, countersignature);
+    const r = this.ledger.submit(env, countersignature);
+    if (r.ok)
+      this.onRecord?.({
+        t: "receipt",
+        r: Buffer.from(encodedReceipt).toString("base64"),
+        ...(countersignature ? { cs: toHex(countersignature) } : {}),
+      });
+    return r;
   }
 
   confidence(agent: string): ConfidenceReport {

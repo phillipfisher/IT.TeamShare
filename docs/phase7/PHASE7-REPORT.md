@@ -46,7 +46,7 @@ primitives have not been deployed anywhere, and no public bootstrap has been lau
 
 - Contribution confidence is advisory, not proof. Sybil resistance comes only from caps, diversity
   and rate limits.
-- Relay state (receipts, opt-outs, analytics, TURN usage) is in memory only and is lost on restart.
+- Relay state (receipts and replay protection, challenge tokens/outcomes, stats reports and opt-outs, creator analytics, embedded-TURN usage) is persisted crash-safely under `TEAMSHARE_RELAY_DATA_DIR` (snapshot + checksummed append-only journal; see RELAY.md "Persistent state"). Without a data dir it stays in memory. Outstanding challenges are dropped on restart, and up to the flush interval (2 s) of stats reports, analytics events and TURN usage can be lost on a crash.
 - The bootstrap health probe is not implemented.
 - The node-turn dev TURN crashes on malformed 3-byte datagrams. Use coturn in production.
 - There has been no load or abuse testing on real networks, and no browser test through coturn.
