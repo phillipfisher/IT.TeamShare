@@ -4,6 +4,8 @@ import {
   objectId,
   verifySignature,
   ZERO_HASH,
+  MAX_CHECKPOINT_PUBLICATIONS,
+  type CatalogCheckpoint,
   type CatalogEntry,
   type Delegation,
   type Manifest,
@@ -86,14 +88,91 @@ export class CatalogReplica {
   private manifests = new Map<string, Manifest>();
   private tombstones = new Set<string>();
 
+  /** Manifest hashes endorsed by a checkpoint but not yet supplied. */
+  private expected = new Map<string, Uint8Array>();
+
   constructor(private readonly trust: TrustStore) {}
+
+  /**
+   * Starts a replica from a signed checkpoint. The checkpoint signer must be authorized to write
+   * the catalog now; manifests it endorses are accepted by hash even if their own signing
+   * delegation has since expired. Manifests may be supplied now or later via `addManifest`.
+   */
+  static fromCheckpoint(
+    trust: TrustStore,
+    checkpoint: Signed<CatalogCheckpoint>,
+    manifests: Signed<Manifest>[] = [],
+  ): CatalogReplica {
+    const c = checkpoint.body;
+    if (checkpoint.type !== "catalog-checkpoint")
+      throw new TrustError("bad-type", "not a catalog checkpoint");
+    if (!(c.creator instanceof Uint8Array) || !equalBytes(c.creator, trust.root))
+      throw new TrustError("wrong-creator", "creator mismatch");
+    if (!verifySignature(checkpoint))
+      throw new TrustError("bad-signature", "checkpoint signature invalid");
+    if (!trust.authorizes(checkpoint.signer, "server", "catalog"))
+      throw new TrustError("unauthorized", "signer may not write the catalog");
+    const bad = (m: string): never => {
+      throw new TrustError("bad-checkpoint", m);
+    };
+    if (!Number.isSafeInteger(c.seq) || c.seq < 0) bad("seq");
+    if (!(c.head instanceof Uint8Array) || c.head.length !== 32) bad("head");
+    if (c.seq === 0 && !equalBytes(c.head, ZERO_HASH)) bad("head at seq 0");
+    if (!Array.isArray(c.publications) || !Array.isArray(c.tombstones)) bad("lists");
+    if (c.publications.length + c.tombstones.length > MAX_CHECKPOINT_PUBLICATIONS) bad("too large");
+    const r = new CatalogReplica(trust);
+    for (const t of c.tombstones) {
+      if (typeof t !== "string" || t.length === 0 || t.length > 256) bad("tombstone id");
+      if (r.tombstones.has(t)) bad(`duplicate tombstone ${t}`);
+      r.tombstones.add(t);
+    }
+    for (const p of c.publications) {
+      if (typeof p.publication !== "string" || p.publication.length === 0) bad("publication id");
+      if (p.publication.length > 256) bad("publication id length");
+      if (!(p.manifestHash instanceof Uint8Array) || p.manifestHash.length !== 32)
+        bad("manifestHash");
+      if (r.expected.has(p.publication) || r.tombstones.has(p.publication))
+        bad(`duplicate publication ${p.publication}`);
+      r.expected.set(p.publication, p.manifestHash);
+    }
+    r.seq = c.seq;
+    r.headHash = c.head;
+    for (const m of manifests) r.addManifest(m);
+    return r;
+  }
+
+  /** Supplies a manifest endorsed by the checkpoint this replica started from. */
+  addManifest(manifest: Signed<Manifest>): void {
+    if (manifest.type !== "manifest") throw new TrustError("bad-type", "not a manifest");
+    const id = manifest.body.publication;
+    const want = this.expected.get(id);
+    if (!want) throw new TrustError("unexpected-manifest", `no pending checkpoint entry for ${id}`);
+    if (!equalBytes(objectId(manifest), want))
+      throw new TrustError("manifest-mismatch", "manifest hash does not match checkpoint");
+    if (!verifySignature(manifest))
+      throw new TrustError("bad-signature", "manifest signature invalid");
+    if (!equalBytes(manifest.body.creator, this.trust.root))
+      throw new TrustError("wrong-creator", "manifest creator mismatch");
+    try {
+      checkManifestShape(manifest.body);
+    } catch (err) {
+      throw new TrustError("bad-manifest", (err as Error).message);
+    }
+    this.expected.delete(id);
+    this.manifests.set(id, manifest.body);
+  }
+
+  /** Publications endorsed by the checkpoint whose manifests have not been supplied yet. */
+  get pendingManifests(): string[] {
+    return [...this.expected.keys()];
+  }
 
   get head(): ReplicaHead {
     return { seq: this.seq, hash: this.headHash };
   }
 
   hasPublication(id: string): boolean {
-    return this.manifests.has(id);
+    return this.manifests.has(id) || this.expected.has(id);
   }
 
   isTombstoned(id: string): boolean {
@@ -122,9 +201,12 @@ export class CatalogReplica {
     if (e.op === "tombstone") {
       this.tombstones.add(e.publication);
       this.manifests.delete(e.publication);
+      this.expected.delete(e.publication);
     } else {
       if (this.tombstones.has(e.publication))
         throw new TrustError("tombstoned", "publication was deleted");
+      if (this.manifests.has(e.publication) || this.expected.has(e.publication))
+        throw new TrustError("duplicate", "publication already committed");
       if (!manifest || !e.manifestHash)
         throw new TrustError("missing-manifest", "publish needs a manifest");
       this.checkManifest(manifest, e);

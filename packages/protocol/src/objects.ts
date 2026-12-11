@@ -4,7 +4,8 @@ import { decode, encode, type CborValue } from "./cbor.js";
 export const PROTOCOL_VERSION = 1;
 export const ZERO_HASH = new Uint8Array(32);
 
-export type ObjectType = "delegation" | "revocation" | "manifest" | "catalog-entry" | "live-entry";
+export type ObjectType =
+  "delegation" | "revocation" | "manifest" | "catalog-entry" | "catalog-checkpoint" | "live-entry";
 export type Role = "server" | "desktop" | "live";
 
 export interface Delegation {
@@ -61,6 +62,24 @@ export interface CatalogEntry {
   manifestHash: Uint8Array | null;
   at: number;
 }
+
+/**
+ * Snapshot of the catalog state at `seq`, signed by a key currently delegated to write the
+ * catalog. Replicas bootstrap from it instead of replaying history, which may be signed by
+ * delegations that have since expired or been revoked, or reference tombstoned manifests.
+ */
+export interface CatalogCheckpoint {
+  creator: Uint8Array;
+  seq: number;
+  /** objectId of catalog entry `seq` (ZERO_HASH when seq = 0). */
+  head: Uint8Array;
+  at: number;
+  /** Active publications and the manifest hash committed for each. */
+  publications: { publication: string; manifestHash: Uint8Array }[];
+  tombstones: string[];
+}
+
+export const MAX_CHECKPOINT_PUBLICATIONS = 100_000;
 
 export interface Signed<T> {
   v: number;

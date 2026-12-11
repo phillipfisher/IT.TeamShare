@@ -159,6 +159,15 @@ describe("authoritative single-writer catalog", () => {
     expect(replica.isTombstoned("pubA")).toBe(true);
     expect(replica.hasPublication("pubB")).toBe(true);
     expect(toHex(objectId(entries[2] as (typeof entries)[0]))).toBe(toHex(w.head.hash));
+
+    // A replica can also bootstrap from a signed checkpoint without replaying history.
+    const cp = w.checkpoint();
+    const fromCp = CatalogReplica.fromCheckpoint(c.trust(), cp);
+    expect(fromCp.head).toEqual(w.head);
+    expect(fromCp.isTombstoned("pubA")).toBe(true);
+    expect(fromCp.pendingManifests).toEqual(["pubB"]);
+    fromCp.addManifest(decodeSigned<Manifest>(b.bytes, "manifest"));
+    expect(fromCp.pendingManifests).toEqual([]);
     await w.close();
 
     // Reopen verifies the chain and continues the sequence.

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { equalBytes, toHex, type KeyPair } from "@teamshare/crypto";
+import { equalBytes, fromHex, toHex, type KeyPair } from "@teamshare/crypto";
 import {
   ZERO_HASH,
   checkManifestShape,
@@ -14,6 +14,7 @@ import {
   type Manifest,
   type Signed,
   type TrustStore,
+  type CatalogCheckpoint,
 } from "@teamshare/protocol";
 import { ConflictError, InputError, isValidId, nowSec, type Clock } from "./util.js";
 
@@ -274,6 +275,27 @@ export class CatalogWriter {
     this.headHash = objectId(entry);
     this.emit();
     return entry;
+  }
+
+  /** Signed snapshot of the current head and active/tombstoned publications for replica bootstrap. */
+  checkpoint(): Signed<CatalogCheckpoint> {
+    if (!this.trust.authorizes(this.signer.publicKey, "server", "catalog"))
+      throw new Error("server key is no longer delegated to write the catalog");
+    const recs = this.records();
+    return signObject<CatalogCheckpoint>(
+      "catalog-checkpoint",
+      {
+        creator: this.trust.root,
+        seq: this.seq,
+        head: this.headHash,
+        at: this.clock(),
+        publications: recs
+          .filter((r) => r.status === "active")
+          .map((r) => ({ publication: r.publication, manifestHash: fromHex(r.manifestHash) })),
+        tombstones: recs.filter((r) => r.status === "tombstoned").map((r) => r.publication),
+      },
+      this.signer,
+    );
   }
 
   /** Commits a verified manifest. Publication ids are immutable: a second publish is refused. */

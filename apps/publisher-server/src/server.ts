@@ -12,6 +12,7 @@ import {
   type Delegation,
   type Revocation,
   MAX_CHUNK_SIZE,
+  encodeSigned,
 } from "@teamshare/protocol";
 import { ChunkStore } from "@teamshare/storage";
 import {
@@ -525,6 +526,16 @@ export class PublisherServer {
         head: { seq: head.seq, hash: toHex(head.hash) },
         entries: entries.map((e) => ({ seq: e.seq, entry: toB64(e.bytes) })),
       });
+    }
+    if (method === "GET" && path === "/api/catalog/checkpoint") {
+      this.publicCors(res);
+      return sendBytes(
+        res,
+        200,
+        encodeSigned(this.catalog.checkpoint()),
+        "application/cbor",
+        "no-cache",
+      );
     }
     if (method === "GET" && path === "/api/publications") {
       this.publicCors(res);

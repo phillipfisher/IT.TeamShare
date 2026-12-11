@@ -4,7 +4,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fromHex, randomBytes, toHex } from "@teamshare/crypto";
-import { decodeSigned, decryptChunk, type CatalogEntry, type Manifest } from "@teamshare/protocol";
+import {
+  decodeSigned,
+  decryptChunk,
+  type CatalogCheckpoint,
+  type CatalogEntry,
+  type Manifest,
+} from "@teamshare/protocol";
 import { decodeAssignment } from "@teamshare/replication";
 import {
   HANDOFF_SIGNATURE_HEADER,
@@ -300,6 +306,15 @@ describe.runIf(haveTools)("server publishing (real HTTP + FFmpeg)", () => {
       "catalog-entry",
     );
     expect(last.body).toMatchObject({ op: "tombstone", publication: pub, seq });
+    const cpRes = await fetch(`${base}/api/catalog/checkpoint`);
+    expect(cpRes.headers.get("content-type")).toContain("application/cbor");
+    const cp = decodeSigned<CatalogCheckpoint>(
+      new Uint8Array(await cpRes.arrayBuffer()),
+      "catalog-checkpoint",
+    );
+    expect(cp.body.seq).toBe(seq);
+    expect(cp.body.tombstones).toContain(pub);
+    expect(cp.body.publications.map((x) => x.publication)).not.toContain(pub);
     expect((await fetch(`${base}/api/manifests/${pub}`)).status).toBe(404);
     expect((await fetch(`${base}/api/publications/${pub}`)).status).toBe(404);
     const viewer = await t.cms.token(viewerClaims);

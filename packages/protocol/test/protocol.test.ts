@@ -13,6 +13,7 @@ import {
   preparePublication,
   signObject,
   verifyChunk,
+  type CatalogCheckpoint,
   type CatalogEntry,
   type Delegation,
   type Manifest,
@@ -342,3 +343,143 @@ describe("capability negotiation", () => {
 });
 
 export type { Signed };
+
+describe("catalog checkpoint", () => {
+  function history() {
+    let now = NOW;
+    const root = generateKeyPair();
+    const oldServer = generateKeyPair();
+    const newServer = generateKeyPair();
+    const trust = new TrustStore(root.publicKey, () => now);
+    const del = (k: KeyPair, notBefore: number) =>
+      signObject<Delegation>(
+        "delegation",
+        {
+          creator: root.publicKey,
+          delegate: k.publicKey,
+          role: "server",
+          scopes: ["catalog", "publish"],
+          epoch: 1,
+          notBefore,
+          expires: notBefore + 1000,
+        },
+        root,
+      );
+    trust.addDelegation(del(oldServer, NOW - 10));
+    const w = { root, server: oldServer, desktop: oldServer, trust, del: undefined as never };
+    const writer = new CatalogReplica(trust);
+    const entries: [Signed<CatalogEntry>, Signed<Manifest> | undefined][] = [];
+    const p1 = publish(w, writer, "p1");
+    writer.append(p1.entry, p1.manifest);
+    entries.push([p1.entry, p1.manifest]);
+    const p2 = publish(w, writer, "p2");
+    writer.append(p2.entry, p2.manifest);
+    entries.push([p2.entry, p2.manifest]);
+    const tomb = signObject<CatalogEntry>(
+      "catalog-entry",
+      {
+        creator: root.publicKey,
+        seq: 3,
+        prev: writer.head.hash,
+        op: "tombstone",
+        publication: "p2",
+        manifestHash: null,
+        at: NOW,
+      },
+      oldServer,
+    );
+    writer.append(tomb);
+    entries.push([tomb, undefined]);
+    // The old server key expires and a new one takes over the catalog.
+    now = NOW + 2000;
+    trust.addDelegation(del(newServer, now - 10));
+    const checkpoint = (signer: KeyPair, over: Partial<CatalogCheckpoint> = {}) =>
+      signObject<CatalogCheckpoint>(
+        "catalog-checkpoint",
+        {
+          creator: root.publicKey,
+          seq: 3,
+          head: writer.head.hash,
+          at: now,
+          publications: [{ publication: "p1", manifestHash: objectId(p1.manifest) }],
+          tombstones: ["p2"],
+          ...over,
+        },
+        signer,
+      );
+    return { root, oldServer, newServer, trust, writer, entries, p1, checkpoint };
+  }
+
+  it("bootstraps when history was signed by an expired delegation", () => {
+    const h = history();
+    const replay = new CatalogReplica(h.trust);
+    expect(code(() => replay.append(h.entries[0]![0], h.entries[0]![1]))).toBe("unauthorized");
+
+    const r = CatalogReplica.fromCheckpoint(h.trust, h.checkpoint(h.newServer), [h.p1.manifest]);
+    expect(r.head).toEqual(h.writer.head);
+    expect(r.hasPublication("p1")).toBe(true);
+    expect(r.isTombstoned("p2")).toBe(true);
+    expect(r.pendingManifests).toEqual([]);
+
+    const next = (publication: string) =>
+      signObject<CatalogEntry>(
+        "catalog-entry",
+        {
+          creator: h.root.publicKey,
+          seq: 4,
+          prev: r.head.hash,
+          op: "tombstone",
+          publication,
+          manifestHash: null,
+          at: NOW + 2000,
+        },
+        h.newServer,
+      );
+    r.append(next("p1"));
+    expect(r.head.seq).toBe(4);
+    expect(r.hasPublication("p1")).toBe(false);
+  });
+
+  it("loads endorsed manifests lazily and rejects unendorsed ones", () => {
+    const h = history();
+    const r = CatalogReplica.fromCheckpoint(h.trust, h.checkpoint(h.newServer));
+    expect(r.pendingManifests).toEqual(["p1"]);
+    expect(r.hasPublication("p1")).toBe(true);
+    const tampered = structuredClone(h.p1.manifest);
+    tampered.body.size += 1;
+    expect(code(() => r.addManifest(tampered))).toBe("manifest-mismatch");
+    const p2 = h.entries[1]![1]!;
+    expect(code(() => r.addManifest(p2))).toBe("unexpected-manifest");
+    r.addManifest(h.p1.manifest);
+    expect(r.pendingManifests).toEqual([]);
+    expect(code(() => r.addManifest(h.p1.manifest))).toBe("unexpected-manifest");
+  });
+
+  it("rejects forged, unauthorized, tampered and malformed checkpoints", () => {
+    const h = history();
+    const from = (cp: Signed<CatalogCheckpoint>) =>
+      code(() => CatalogReplica.fromCheckpoint(h.trust, cp));
+    expect(from(h.checkpoint(h.oldServer))).toBe("unauthorized");
+    expect(from(h.checkpoint(generateKeyPair()))).toBe("unauthorized");
+    const tampered = h.checkpoint(h.newServer);
+    tampered.body.tombstones = [];
+    expect(from(tampered)).toBe("bad-signature");
+    const other = generateKeyPair();
+    expect(from(h.checkpoint(h.newServer, { creator: other.publicKey }))).toBe("wrong-creator");
+    const dup = { publication: "p1", manifestHash: hash(new Uint8Array([1])) };
+    expect(from(h.checkpoint(h.newServer, { publications: [dup, dup] }))).toBe("bad-checkpoint");
+    expect(from(h.checkpoint(h.newServer, { tombstones: ["p1"] }))).toBe("bad-checkpoint");
+    expect(from(h.checkpoint(h.newServer, { seq: 0 }))).toBe("bad-checkpoint");
+    expect(from(h.checkpoint(h.newServer, { seq: -1 }))).toBe("bad-checkpoint");
+    const asEntry = { ...h.checkpoint(h.newServer), type: "catalog-entry" as const };
+    expect(from(asEntry as unknown as Signed<CatalogCheckpoint>)).toBe("bad-type");
+  });
+
+  it("round-trips through canonical encoding", () => {
+    const h = history();
+    const cp = h.checkpoint(h.newServer);
+    const back = decodeSigned<CatalogCheckpoint>(encodeSigned(cp), "catalog-checkpoint");
+    expect(objectId(back)).toEqual(objectId(cp));
+    expect(CatalogReplica.fromCheckpoint(h.trust, back).head.seq).toBe(3);
+  });
+});
