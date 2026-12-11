@@ -34,6 +34,7 @@ Early development snapshot. **Not production ready** and not launch-ready. See
   CMS JWT cookie auth and CSRF. It replicates to Agents over the wire protocol and counts only
   independently hash-verified replicas. The desktop CLI covers offline preparation,
   desktop-first seeding and verified cleanup.
+- **Operations:** live trust updates on the Publisher Server (`POST /api/trust`, no restart), crash-safe relay state (`TEAMSHARE_RELAY_DATA_DIR`) and bounded-memory packaging for VOD and live archives.
 - **Live:** RTMP/SRT ingest, an adaptive ladder, a signed live log, DVR quotas, reconnect,
   archives, and private live.
 - **Community infrastructure:** a relay (bootstrap, signaling, TURN credentials, signed
