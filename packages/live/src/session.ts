@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { createServer, type AddressInfo } from "node:net";
+import { createSocket } from "node:dgram";
+import { createServer, isIPv6, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { aeadEncrypt, fromHex, hash, toHex, type KeyPair } from "@teamshare/crypto";
 import type { Tools } from "@teamshare/media";
@@ -128,6 +129,44 @@ const freePort = (host: string): Promise<number> =>
   });
 
 /**
+ * Resolves true once an SRT listener answers a caller induction handshake on host:port. The
+ * induction is stateless on the listener (SYN cookie), so probing does not disturb it.
+ */
+export function srtListening(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = createSocket(isIPv6(host) ? "udp6" : "udp4");
+    const pkt = Buffer.alloc(64);
+    pkt.writeUInt32BE(0x80000000, 0); // control packet, type 0 = handshake
+    pkt.writeUInt32BE(4, 16); // HSv4 caller induction
+    pkt.writeUInt16BE(2, 22); // extension field: UDT_DGRAM
+    pkt.writeUInt32BE(Math.floor(Math.random() * 0x7fffffff), 24); // initial sequence number
+    pkt.writeUInt32BE(1500, 28); // MTU
+    pkt.writeUInt32BE(8192, 32); // flow window
+    pkt.writeUInt32BE(1, 36); // handshake type: induction
+    pkt.writeUInt32BE(Math.floor(Math.random() * 0x3fffffff) + 1, 40); // socket id
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      clearInterval(tick);
+      clearTimeout(timer);
+      sock.close();
+      resolve(ok);
+    };
+    sock.on("message", (msg) => {
+      if (msg.length >= 64 && msg.readUInt32BE(0) >>> 16 === 0x8000) finish(true);
+    });
+    sock.on("error", () => undefined);
+    const send = (): void => {
+      if (!done) sock.send(pkt, port, host, () => undefined);
+    };
+    const tick = setInterval(send, 100);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    send();
+  });
+}
+
+/**
  * One live stream on the Publisher: authenticated ingest, FFmpeg transcoding to an aligned fMP4
  * ladder, the signed live log, the DVR under a dedicated quota, reconnect handling, overload
  * policy records and status metrics. Seeds (Agents' LiveRelay) subscribe to the log.
@@ -232,6 +271,15 @@ export class LiveSession {
       s.ingestUrl = `srt://${host}:${port}`;
     }
     await s.spawnRun();
+    if (!s.proxy) {
+      // FFmpeg itself is the SRT listener; callers that connect before it binds fail outright.
+      const u = new URL(s.ingestUrl);
+      const ready = await srtListening(u.hostname.replace(/^\[|\]$/g, ""), Number(u.port), 15_000);
+      if (!ready) {
+        await s.destroy();
+        throw new Error("SRT listener did not start (FFmpeg built without libsrt?)");
+      }
+    }
     s.pollTimer = setInterval(() => s.schedulePoll(), opts.pollMs ?? 200);
     return s;
   }
