@@ -162,6 +162,42 @@ export class ChunkStore {
     return wanted.filter((id) => !this.has(creator, publication, id));
   }
 
+  /** Publications with at least one stored chunk for `creator`, with their stored byte totals. */
+  publications(creator: string): { publication: string; chunks: number; bytes: number }[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT publication, COUNT(*) AS chunks, SUM(size) AS bytes FROM chunks WHERE creator=? GROUP BY publication ORDER BY publication",
+        )
+        .all(creator) as { publication: string; chunks: number; bytes: number }[]
+    ).map((r) => ({
+      publication: r.publication,
+      chunks: Number(r.chunks),
+      bytes: Number(r.bytes),
+    }));
+  }
+
+  /** Creators with at least one stored chunk. */
+  creators(): string[] {
+    return (
+      this.db.prepare("SELECT DISTINCT creator FROM chunks ORDER BY creator").all() as {
+        creator: string;
+      }[]
+    ).map((r) => r.creator);
+  }
+
+  /**
+   * Deletes one chunk. The index row goes first, so a crash between the two steps leaves an
+   * orphan file that `open()` removes, never an index entry without data. Returns whether it existed.
+   */
+  async deleteChunk(creator: string, publication: string, id: string): Promise<boolean> {
+    const p = this.path(creator, publication, id);
+    const existed = this.has(creator, publication, id);
+    this.forget(creator, publication, id);
+    await rm(p, { force: true });
+    return existed;
+  }
+
   private forget(creator: string, publication: string, id: string): void {
     this.db
       .prepare("DELETE FROM chunks WHERE creator=? AND publication=? AND id=?")

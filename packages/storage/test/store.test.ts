@@ -22,6 +22,24 @@ afterEach(async () => {
 const fileOf = (id: string) => ({ id });
 
 describe("ChunkStore", () => {
+  it("deletes single chunks and lists creators and publications", async () => {
+    store = await ChunkStore.open(dir, 1_000_000);
+    const a = await store.put(creatorA, "p1", randomBytes(100));
+    const b = await store.put(creatorA, "p1", randomBytes(200));
+    await store.put(creatorA, "p2", randomBytes(50));
+    await store.put(creatorB, "p1", randomBytes(10));
+    expect(store.creators()).toEqual([creatorA, creatorB]);
+    expect(store.publications(creatorA)).toEqual([
+      { publication: "p1", chunks: 2, bytes: 300 },
+      { publication: "p2", chunks: 1, bytes: 50 },
+    ]);
+    expect(await store.deleteChunk(creatorA, "p1", a)).toBe(true);
+    expect(await store.deleteChunk(creatorA, "p1", a)).toBe(false);
+    expect(store.list(creatorA, "p1")).toEqual([b]);
+    expect(store.usedBytes).toBe(260);
+    expect(await store.diskFileCount()).toBe(3);
+  });
+
   it("stores, reads back verified bytes, and is idempotent", async () => {
     store = await ChunkStore.open(dir, 1_000_000);
     const data = randomBytes(1000);
