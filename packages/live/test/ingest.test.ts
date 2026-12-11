@@ -232,6 +232,21 @@ describe.skipIf(!ok)("live ingest over real RTMP", () => {
     expect((await readdir(join(workDir, "v0"))).filter((f) => f.endsWith(".m4s")).length).toBe(
       segmentsOf(entries).length,
     );
+    // Streaming form: chunks go to the sink, nothing is collected, same chunk hashes.
+    const sunk: Uint8Array[] = [];
+    const streamed = await buildLiveArchive({
+      trust: c.trust(),
+      creator: c.root.publicKey,
+      stream,
+      entries: session.entries().map((e) => e.bytes),
+      fetch: (h) => session.dvr.get(h),
+      workDir: dir("archive-sink"),
+      publication: { publication: "archive-1", now: Date.now() },
+      sink: async (_i, _stored, h) => void sunk.push(h),
+    });
+    expect(streamed.prepared.chunkData).toHaveLength(0);
+    expect(sunk).toEqual(streamed.prepared.manifestBody.chunks);
+    expect(sunk.length).toBe(archive.prepared.chunkData.length);
     await session.destroy();
   });
 });

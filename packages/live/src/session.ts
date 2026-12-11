@@ -128,6 +128,17 @@ const freePort = (host: string): Promise<number> =>
     });
   });
 
+// SRT is UDP; Windows reserves UDP and TCP port ranges separately, so probe with a UDP bind.
+const freeUdpPort = (host: string): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const sock = createSocket(isIPv6(host) ? "udp6" : "udp4");
+    sock.once("error", reject);
+    sock.bind(0, host, () => {
+      const p = sock.address().port;
+      sock.close(() => resolve(p));
+    });
+  });
+
 /**
  * Resolves true once an SRT listener answers a caller induction handshake on host:port. The
  * induction is stateless on the listener (SYN cookie), so probing does not disturb it.
@@ -281,7 +292,7 @@ export class LiveSession {
       if (opts.streamKey.length < 10 || opts.streamKey.length > 79) {
         throw new Error("SRT passphrases must be 10-79 characters");
       }
-      const port = opts.port ?? (await freePort(host));
+      const port = opts.port ?? (await freeUdpPort(host));
       s.ingestUrl = `srt://${host}:${port}`;
     }
     await s.spawnRun();

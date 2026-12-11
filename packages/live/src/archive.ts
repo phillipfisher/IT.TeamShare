@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aeadDecrypt, toHex } from "@teamshare/crypto";
-import { packageHls } from "@teamshare/media";
+import { packageHlsStreaming, type ChunkSink } from "@teamshare/media";
 import {
   liveAad,
   type LiveEntry,
@@ -36,6 +36,11 @@ export interface LiveArchiveOptions {
   publication: Omit<PrepareOptions, "creator" | "kind" | "metadata">;
   /** Keep the HLS tree in workDir (for inspection or tests). */
   keepWorkDir?: boolean;
+  /**
+   * Receives each stored chunk as it is produced (for example a chunk store), keeping memory
+   * bounded for long archives. When set, `prepared.chunkData` is empty.
+   */
+  sink?: ChunkSink;
 }
 
 export interface LiveArchive {
@@ -176,21 +181,28 @@ export async function buildLiveArchive(o: LiveArchiveOptions): Promise<LiveArchi
   const gapList = [...gaps.values()].sort((a, b) => a.afterIndex - b.afterIndex);
   const complete =
     state.firstIndex === 0 && firstIndex === 0 && gapList.length === 0 && unavailable === 0;
-  const prepared = await packageHls(o.workDir, {
-    ...o.publication,
-    creator: o.creator,
-    kind: "vod",
-    metadata: {
-      archiveOf: o.stream,
-      liveFirstIndex: firstIndex,
-      liveLastIndex: lastIndex,
-      expiredBeforeIndex: firstIndex,
-      gaps: gapList.map((g) => ({ ...g })),
-      unavailableSegments: unavailable,
-      ended: state.end !== null,
-      complete,
+  const chunkData: Uint8Array[] = [];
+  const sink: ChunkSink = o.sink ?? (async (_i, stored) => void chunkData.push(stored));
+  const manifestBody = await packageHlsStreaming(
+    o.workDir,
+    {
+      ...o.publication,
+      creator: o.creator,
+      kind: "vod",
+      metadata: {
+        archiveOf: o.stream,
+        liveFirstIndex: firstIndex,
+        liveLastIndex: lastIndex,
+        expiredBeforeIndex: firstIndex,
+        gaps: gapList.map((g) => ({ ...g })),
+        unavailableSegments: unavailable,
+        ended: state.end !== null,
+        complete,
+      },
     },
-  });
+    sink,
+  );
+  const prepared: PreparedPublication = { manifestBody, chunkData };
   if (!o.keepWorkDir) await rm(o.workDir, { recursive: true, force: true });
   return { prepared, gaps: gapList, firstIndex, lastIndex, unavailable };
 }
