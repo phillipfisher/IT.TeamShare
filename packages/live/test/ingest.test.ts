@@ -255,7 +255,12 @@ describe.skipIf(!ok)("live ingest over SRT", () => {
     });
     const q = new URLSearchParams({ mode: "caller", passphrase: key, pbkeylen: "32" });
     const push = startPush(`${session.ingestUrl}?${q.toString()}`, 6);
-    await waitFor(() => session.status().segmentsLogged > 0, 20_000, "first SRT segment");
+    try {
+      await waitFor(() => session.status().segmentsLogged > 0, 20_000, "first SRT segment");
+    } catch (err) {
+      const diag = { warnings: session.status().warnings, pusher: push.stderr().slice(-600) };
+      throw new Error(`${(err as Error).message}: ${JSON.stringify(diag)}`);
+    }
     await push.done;
     await session.whenEnded();
     expect(session.status().segmentsLogged).toBeGreaterThan(1);
