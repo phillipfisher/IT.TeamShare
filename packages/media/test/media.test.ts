@@ -3,13 +3,15 @@ import { mkdtemp, readFile, rm, writeFile, mkdir, readdir } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { generateKeyPair, randomBytes } from "@teamshare/crypto";
+import { generateKeyPair, keyPairFromSeed, randomBytes, toHex } from "@teamshare/crypto";
 import {
   assemble,
   assembleFile,
   checkManifestShape,
   decodeSigned,
   encodeSigned,
+  objectId,
+  preparePackage,
   signObject,
   verifySignature,
   type Manifest,
@@ -18,6 +20,7 @@ import {
   encodeHls,
   listFilesRecursive,
   packageHls,
+  packageHlsStreaming,
   packageLargeFile,
   planLadder,
   playlistReferences,
@@ -291,3 +294,97 @@ describe("large file packaging", () => {
     }
   });
 });
+
+describe("streaming HLS packaging is byte-identical to preparePackage", () => {
+  let dir: string;
+  const pattern = (n: number, seed: number): Uint8Array =>
+    Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed * 7) & 0xff);
+  // Sizes cover an empty file, a file ending on a chunk boundary and multi-chunk files.
+  const files: Record<string, Uint8Array> = {
+    "master.m3u8": new TextEncoder().encode(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv0/index.m3u8\n",
+    ),
+    "v0/index.m3u8": new TextEncoder().encode(
+      '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4,\ns0.m4s\n#EXTINF:4,\ns1.m4s\n#EXTINF:4,\ns2.m4s\n#EXT-X-ENDLIST\n',
+    ),
+    "v0/init.mp4": pattern(0, 1),
+    "v0/s0.m4s": pattern(3 * 1024, 2),
+    "v0/s1.m4s": pattern(2500, 3),
+    "v0/s2.m4s": pattern(1, 4),
+  };
+  const signer = keyPairFromSeed(new Uint8Array(32).fill(9));
+  const base = {
+    creator: signer.publicKey,
+    publication: "eq-1",
+    kind: "vod" as const,
+    metadata: { title: "t" },
+    chunkSize: 1024,
+    now: 1_700_000_000,
+  };
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "ts-eq-"));
+    for (const [p, b] of Object.entries(files)) {
+      await mkdir(join(dir, ...p.split("/").slice(0, -1)), { recursive: true });
+      await writeFile(join(dir, ...p.split("/")), b);
+    }
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  const reference = (opts: typeof base & { key?: Uint8Array }) =>
+    preparePackage(
+      Object.keys(files)
+        .sort((a, b) => (a === "master.m3u8" ? -1 : b === "master.m3u8" ? 1 : a < b ? -1 : 1))
+        .map((path) => ({
+          path,
+          contentType: path.endsWith(".m3u8")
+            ? "application/vnd.apple.mpegurl"
+            : path.endsWith(".mp4")
+              ? "video/mp4"
+              : "video/iso.segment",
+          bytes: files[path] as Uint8Array,
+        })),
+      { ...opts, metadata: { ...opts.metadata, master: "master.m3u8" } },
+    );
+
+  it("produces the same signed manifest and chunk bytes for public content", async () => {
+    const ref = reference(base);
+    const streamed: Uint8Array[] = [];
+    const m = await packageHlsStreaming(dir, base, async (i, stored, h) => {
+      expect(i).toBe(streamed.length);
+      expect(h).toEqual(ref.manifestBody.chunks[i]);
+      streamed.push(stored);
+    });
+    const signedNew = encodeSigned(signObject<Manifest>("manifest", m, signer));
+    const signedRef = encodeSigned(signObject<Manifest>("manifest", ref.manifestBody, signer));
+    expect(Buffer.from(signedNew).equals(Buffer.from(signedRef))).toBe(true);
+    expect(streamed).toEqual(ref.chunkData);
+    expect((await packageHls(dir, base)).chunkData).toEqual(ref.chunkData);
+    // Pinned so a future change to chunking or manifest encoding is caught as a protocol break.
+    expect(toHex(objectId(signObject<Manifest>("manifest", m, signer)))).toBe(PINNED_MANIFEST_ID);
+  });
+
+  it("matches the reference layout for private content and decrypts to the source", async () => {
+    const key = new Uint8Array(32).fill(5);
+    const ref = reference({ ...base, key });
+    const stored: Uint8Array[] = [];
+    const m = await packageHlsStreaming(dir, { ...base, key }, async (_i, s) => {
+      stored.push(s);
+    });
+    // AEAD nonces are random, so only the nonce-independent fields can match byte for byte.
+    const shape = (x: Manifest) => ({ ...x, chunks: x.chunks.length, chunksRoot: null });
+    expect(shape(m)).toEqual(shape(ref.manifestBody));
+    expect(stored.map((s) => s.length)).toEqual(ref.chunkData.map((s) => s.length));
+    checkManifestShape(m);
+    for (const f of m.files ?? []) {
+      const bytes = assembleFile(
+        m,
+        f.path,
+        stored.slice(f.firstChunk, f.firstChunk + f.chunkCount),
+        key,
+      );
+      expect(bytes).toEqual(files[f.path]);
+    }
+  });
+});
+
+const PINNED_MANIFEST_ID = "a5e42b55571f733852a8be29d328687be668faff5448c6e38634031d0df0331b";

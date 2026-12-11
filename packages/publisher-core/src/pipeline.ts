@@ -4,7 +4,7 @@ import { toHex, type KeyPair } from "@teamshare/crypto";
 import {
   encodeHls,
   contentTypeFor,
-  packageHls,
+  packageHlsStreaming,
   packageLargeFile,
   planLadder,
   probe,
@@ -151,13 +151,11 @@ export function createPipeline(deps: PipelineDeps): JobExecutor {
         ctx.update({ stage: "package", progress: 0.7 });
         // A previous attempt may have stored chunks with different nonces: start clean.
         await deps.store.deletePublication(creatorHex, publication);
-        const prepared = await packageHls(hlsDir, base);
-        ctx.update({ stage: "store", progress: 0.75 });
-        for (const c of prepared.chunkData) {
+        // Chunks go straight to the store as they are sealed: memory stays bounded by chunk size.
+        manifest = await packageHlsStreaming(hlsDir, base, async (_i, stored) => {
           throwIfAborted(ctx.signal);
-          await deps.store.put(creatorHex, publication, c);
-        }
-        manifest = prepared.manifestBody;
+          await deps.store.put(creatorHex, publication, stored);
+        });
       } else {
         ctx.update({ stage: "package", progress: 0.1 });
         await deps.store.deletePublication(creatorHex, publication);
