@@ -22,9 +22,8 @@ Component references: [Publisher Server](phase5/PUBLISHER.md), [Agent](phase4/AG
 | ------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init`             | publisher-server                    | One-shot. Generates the demo creator root key, the server delegation (via the real `main.js delegate` CLI), KEK, CSRF secret, relay secrets and the **TEST FIXTURE** CMS key pair into volumes. |
 | `relay`            | relay                               | Isolated HyperDHT bootstrap (`172.30.0.10:49737/udp`), WS signaling (`:8443`), embedded **development** TURN, HTTP API (`:8080`, published on host `127.0.0.1:8081`).                       |
-| `dht-nodes`        | agent                               | **Demo only.** Five persistent HyperDHT nodes. HyperDHT needs at least 3 distinct DHT nodes to classify its NAT/firewall; with only the single bootstrap node, connections fall back to unreliable holepunching (observed in CI). Real networks have many nodes. |
-| `publisher-server` | publisher-server                    | Authoritative catalog, job API and dashboard on `http://localhost:8080/dashboard/`. Seeds its chunks on the isolated DHT.                                                                     |
-| `bridge`           | agent                               | **Demo adapter** (`deploy/compose/scripts/bridge.mjs`); see the known gap below.                                                                                                              |
+| `dht-nodes`        | agent                               | **Demo only.** Five persistent HyperDHT nodes. HyperDHT needs at least 3 distinct DHT nodes to classify its NAT/firewall; with only the single bootstrap node, connections fall back to unreliable holepunching (observed in CI). Real networks have many nodes. The smoke test also runs its diagnostics tool (`scripts/tool.mjs`) in this container. |
+| `publisher-server` | publisher-server | Authoritative catalog, job API and dashboard on `http://localhost:8080/dashboard/`. Seeds Agents directly over the Agent peer protocol and verifies their replicas itself. Its DHT public key is the `publisherKey` in the demo invitation. |
 | `agent1..3`        | agent                               | Three independent volunteer Agents, each with its own named volume (`agentN-data`) and a different region hint.                                                                              |
 | `cms-fixture`      | publisher-server (profile `tools`) | **TEST FIXTURE, NOT THE REAL CMS.** Mints CMS-shaped ES256 JWTs with the locally generated key.                                                                                              |
 
@@ -84,11 +83,15 @@ docker compose -f deploy/compose/docker-compose.yml --profile tools down -v
    container, then publishes it as `kind: "vod"`. FFmpeg encodes HLS.
 6. Enrolls all three Agents with the root-signed invitation.
 7. Polls `node dist/main.js status` on each Agent until at least `MIN_AGENTS` (default 2) Agents
-   hold every chunk of both publications.
-8. Connects to each complete Agent over HyperDHT with the Agent wire protocol. It fetches every
+   hold every chunk of both publications. The Agents fetch everything straight from the
+   Publisher Server over the Agent peer protocol.
+8. Polls `GET /api/publications/:id/status` until the server reports
+   `verifiedReplicas >= MIN_AGENTS` for both publications. The server counts a replica only after
+   it has fetched sampled chunks from that Agent itself and hash-checked them.
+9. Connects to each complete Agent over HyperDHT with the Agent wire protocol. It fetches every
    chunk of the file and verifies each one against the signed manifest (BLAKE2b). It then checks
    that the SHA-256 of the reassembled bytes equals the uploaded file.
-9. Dumps `docker compose ps`, Agent status and logs on failure, then always tears the stack down
+10. Dumps `docker compose ps`, Agent status and logs on failure, then always tears the stack down
    with `down -v`.
 
 Environment knobs:
@@ -100,35 +103,6 @@ Environment knobs:
 | `REPL_TIMEOUT`  | replication timeout in seconds (default 420)      |
 | `SKIP_VOD=1`    | skip the VOD publication                          |
 | `COMPOSE_BUILD=0` | reuse already built images                      |
-
-### Known integration gap (why `bridge` exists)
-
-The Publisher Server and the Agent do not yet speak the same peer protocol:
-
-- The Publisher Server's seeder serves chunks with the `@teamshare/native-network` chunk protocol
-  (`serveChunks`). Its replica verifier also uses that protocol (`connectChunkClient`).
-- Agents use the Agent wire protocol (`apps/agent/src/wire.ts`), which consists of:
-  - a CBOR hello
-  - trust, assignment and manifest pushes
-  - `get`/`data` exchanges
-- The Publisher Server never pushes its signed assignment or manifests to Agents.
-- Agents never report inventory to `POST /api/agents/inventory`.
-
-Consequence: with real Agents and no bridge, nothing replicates. In addition,
-`verifiedReplicas` in `GET /api/publications/:id/status` stays `0`, so replica-gated features
-cannot complete. Those features are desktop cleanup and `release: "ready"` publications. The demo
-`bridge` closes the first half of the gap outside the apps:
-
-1. It reads the Publisher Server's public `/api/trust`, `/api/assignments` and
-   `/api/manifests/:id`.
-2. It fetches chunk bytes from the Publisher Server's seeder over HyperDHT.
-3. It re-serves them to Agents with the Agent's own reference seed (`startSeed` with
-   `role: "publisher"`).
-
-The bridge identity is the `publisherKey` in the demo invitation. The second half (replica
-verification) is **not** bridged: `verifiedReplicas` remains `0` in the demo. Closing this gap
-properly in the apps is a release blocker. Either the server speaks the Agent wire protocol, or
-both converge on one protocol.
 
 ## 2. Production notes per service
 
@@ -281,9 +255,9 @@ rollback by sequence number, so restore only the latest copy.
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init` fails                                               | `docker compose logs init`. Named volumes must be writable by uid 1000; this is why the demo mounts them at image paths owned by `node`.                                                                              |
 | relay logs `DHT publish ... Too few nodes responded`       | Logged at relay start before other DHT nodes join. A private network needs several persistent DHT nodes (at least 3 besides the bootstrap), or peers cannot classify their NAT and connections stall; the demo runs `dht-nodes` for this. |
-| Agents never get chunks                                    | `node dist/main.js status`: is the invitation's `publisherKey` peer `connected`? Check that `TEAMSHARE_BOOTSTRAP` and the network name match the relay. In the demo, check `docker compose logs bridge`.             |
+| Agents never get chunks                                    | `node dist/main.js status`: is the invitation's `publisherKey` peer `connected`? Check that `TEAMSHARE_BOOTSTRAP` and the network name match the relay. Check `docker compose logs publisher-server` for `replica verified` / `replica not verified` lines.             |
 | An Agent lists the Publisher Server's seeding key as a peer with `connected: false` | Expected; see the integration gap.                                                                                                                                                         |
-| `verifiedReplicas` is 0                                    | Expected with real Agents; see the integration gap.                                                                                                                                                                    |
+| `verifiedReplicas` stays 0 | The server must reach the Agent over HyperDHT to verify it. Check the Agent is enrolled with the server's DHT key (dashboard `dhtKey`), is not blocked by the membership policy, and holds the complete publication. Server logs show `replica verified` / `replica not verified`. |
 | 401 from the job API                                       | Token expired, wrong `TEAMSHARE_CMS_JWK`, or `aud` mismatch.                                                                                                                                                          |
 | 403 from the job API                                       | The token lacks a publishing role (`owner`, `admin`, `con_publisher`). Browser requests with an `Origin` header also need the CSRF token from `GET /api/session`.                                                       |
 | VOD job fails at `encode`                                  | The FFmpeg build lacks an encoder; the image's Debian FFmpeg includes libx264. Check the job's `error`.                                                                                                                 |

@@ -20,8 +20,9 @@ packages/publisher-core   shared pipeline (server + desktop)
   schedule.ts     release modes immediate | scheduled | ready, public pre-release view
   keys.ts         per-publication AEAD keys (KEK-wrapped at rest), key-release decision
   assignments.ts  signed replication assignments (replication package) + slider settings
-  seeding.ts      Agent seeding over HyperDHT, membership, signed Agent inventory claims,
-                  independent replica verification (server fetches + hash-checks)
+  seeding.ts      Seeder: speaks the Agent peer protocol (role "publisher") over HyperDHT,
+                  membership, signed Agent inventory claims, independent replica
+                  verification (server fetches + hash-checks over the same protocol)
   transfer.ts     resumable chunk-level desktop -> server package transfer
   cleanup.ts      desktop cleanup gate (N verified replicas AND fresh verified server copy)
   handoff.ts      CMS upload-handoff / metadata-return payload, HMAC-signed callback
@@ -80,7 +81,34 @@ The `never` mode keeps everything.
 
 A replica counts only after the **server itself** connects to the Agent over HyperDHT and
 hash-verifies the chunks it fetches. An Agent's claim alone never counts, and the server's
-own key is excluded. `assertNotSource` guarantees that the source file is outside the
+own key is excluded.
+
+### Agent peer protocol (server and desktop)
+
+The Publisher Server and the desktop seed Agents with the same PeerLink wire protocol the Agents
+use among themselves (`packages/native-network/src/wire.ts`, see
+[AGENT.md](../phase4/AGENT.md#agent-wire-protocol-v1)), as role `publisher`. The `Seeder` in
+`packages/publisher-core/src/seeding.ts`:
+
+- admits only Agents allowed by the membership policy (DHT firewall; at most 2 links per key)
+  and drops links of Agents that become blocked;
+- pushes the trust objects (root, delegations, revocations) and the current signed replication
+  assignment on connect, and the assignment again whenever the catalog or the sliders change;
+- answers `want` for manifests of active publications;
+- serves `get` only for chunks of committed, active (non-tombstoned) publications;
+- accepts `report`s only from role `agent` peers of this creator and ignores pushed
+  assignments, manifests and trust from peers. It never serves viewers.
+
+**Verified replicas.** Agent `report`s (holdings, `releasing`) and signed HTTP claims
+(`POST /api/agents/inventory`) only produce **candidates**: full holdings of active
+publications, minus anything the Agent is releasing, with a fresh timestamp (?300 s). Withdrawn
+claims drop the replica at once. For each candidate the server fetches up to `replicaSample`
+(default 8) randomly chosen chunks from that Agent over the wire and hash-checks them itself.
+Missing or wrong bytes drop the replica; an unreachable Agent changes nothing, and its earlier
+verification ages out after the TTL. Programmatic server options: `replicaSample` (8),
+`replicaTtlSeconds` (86 400), `replicaRecheckSeconds` (3600; re-verify an already verified
+replica after this) and `replicaRetryMs` (15 000; minimum gap between attempts per Agent and
+publication). Server logs show `replica verified` / `replica not verified` lines. `assertNotSource` guarantees that the source file is outside the
 directories being cleaned.
 
 ### Release modes and key withholding
@@ -256,7 +284,10 @@ The workflow:
    - the server process restarts;
    - only the `total-3` missing chunks are uploaded afterwards.
 3. **Desktop-first seeding.** After the server commits, the desktop serves its chunks to
-   Agents over HyperDHT, and Agents fetch from it first (tested).
+   Agents over HyperDHT with the Agent peer protocol, relaying the server's signed assignment
+   and trust objects and answering manifest wants (tested with a real Agent). Agents choose
+   their sources themselves (peers that claim the publication first, then publishers), so the
+   desktop is not guaranteed to be preferred over the server.
 4. **Cleanup** runs only through the gate above. The source is never touched (tested).
 
 CLI: `node apps/publisher-server/dist/desktop-cli.js <init|login|set-token|add|run|status|cleanup> --profile NAME`.
@@ -381,8 +412,8 @@ Operator CLI:
   - Timestamps must increase per agent (replay protection), and each agent may claim once
     per 5 s.
   - The membership allow/block list applies.
-  - Replicas count only after the server's own verification over HyperDHT, and records expire
-    after 24 h.
+  - Wire `report`s and HTTP claims are candidates only. Replicas count only after the server's
+    own verification over HyperDHT, and records expire after 24 h.
 - **Limits.** Request and body size limits apply, plus per-IP and key-release rate limits.
   Rate limits are kept in memory.
 - **Logging.** Key-release log lines include the CMS user id. Treat them as personal data.
@@ -390,7 +421,7 @@ Operator CLI:
 ## Test evidence (localhost, Windows, Node 24, ffmpeg-static)
 
 Command: `npx --yes pnpm@12.29.0 exec vitest run packages/publisher-core apps/publisher-server`.
-Result: **5 files, 28 tests passed**, in about 3.5 s wall time.
+Result: **6 files, 32 tests passed**, in about 9 s wall time.
 
 | file                                                | what it proves (real components)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -398,7 +429,8 @@ Result: **5 files, 28 tests passed**, in about 3.5 s wall time.
 | `packages/publisher-core/test/pipeline.test.ts` (4) | real FFmpeg encode → package → store → sign → commit; crash mid-encode + restart resumes; retryable commit does not re-encode; cancel discards output but not the source; private AEAD key decrypts chunk 0                                                                                                                                                                                                                                                                                                                      |
 | `apps/publisher-server/test/auth.test.ts` (7)       | real HTTP: valid Bearer/cookie; missing/expired/forged/`alg=none`/HS256-confusion/tampered → 401; viewer → 403, publisher on admin route → 403; `aud`, max-age, revalidate (fail-closed); private JWK refused; CSRF missing/mismatched/no-Origin/wrong-Origin/other-user → 403; Bearer + foreign Origin → 403; import and upload-name traversal → 400; headers and static whitelist                                                                                                                                              |
 | `apps/publisher-server/test/publish.test.ts` (3)    | upload interrupted mid-PUT resumes from the persisted offset (wrong offset → 409); private scheduled VOD via the job API; idempotent retry; signed handoff callback; server-copy complete; dashboard warnings; admin sliders change the signed assignments; pre-release metadata public; key 403 `not-released` before `publishAt` (also for admins), 200 after, decrypts the stored chunk; 401/403 for unauthenticated, under-entitled, bad Origin; tombstone (catalog op, manifest/key 404, assignment tombstone, 409 on repeat)  |
-| `apps/publisher-server/test/desktop.test.ts` (1)    | desktop prepares offline → `waiting`; server outage injected after 3 chunk PUTs **and the server process restarted**; only `total-3` chunks are re-sent; desktop catalog record; cleanup refused (`insufficient-replicas`); an Agent fetches all chunks **from the desktop** over the real HyperDHT testnet; the Agent serves them and posts a signed claim; replay/forgery → 400, rate limit → 429; the server verifies the replica over HyperDHT; cleanup is then allowed, local chunks are deleted and the source remains        |
+| `apps/publisher-server/test/desktop.test.ts` (1) | desktop prepares offline ? `waiting`; server outage injected after 3 chunk PUTs **and the server process restarted**; only `total-3` chunks are re-sent; desktop catalog record; cleanup refused (`insufficient-replicas`); a **real Agent** (blocked at the server) replicates all chunks **from the desktop** over the Agent peer protocol on a real HyperDHT testnet; after unblocking, the server verifies the replica over HyperDHT; cleanup is then allowed, local chunks are deleted and the source remains |
+| `apps/publisher-server/test/replication.test.ts` (4) | real Publisher Server + 3 real Agents on a HyperDHT testnet: Agents replicate from the server on their own and `verifiedReplicas >= 2` via the API and dashboard; a forged report (wrong bytes) and a stale report never count, an honest fresh one does; HTTP claims: forged signature/replay ? 400, unreachable Agent never counted; a blocked member is ignored and disconnected; a tombstoned publication's chunks and manifest are not served |
 
 Static checks for these dirs are clean: `tsc -b`, `tsc -p tsconfig.tests.json`, `eslint` and
 `prettier`.
@@ -425,8 +457,10 @@ up immediately, while seeding starts in the background.
   - There is a single writer per creator; HA is out of scope.
 - **Memory.** `packageHls` (media) holds a full HLS package in memory, so very large VODs
   need memory proportional to their encoded size. `packageLargeFile` streams.
-- **Replica verification.** Verification samples all chunks by default; `replicaSample`
-  reduces the cost.
+- **Replica verification.** Verification samples 8 random chunks per check (`replicaSample`);
+  an Agent could pass by holding only most chunks until the next re-check.
+- **Trust changes.** Delegations and revocations come from the server's configuration and are
+  pushed to Agents on connect; changing them needs a server restart.
 - **Agent claims.** Claims are not yet tied to the Phase 7 storage-challenge and receipt
   system.
 

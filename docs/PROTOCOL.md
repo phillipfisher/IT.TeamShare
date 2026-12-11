@@ -178,7 +178,11 @@ admission policy are covered in [phase6/LIVE.md](phase6/LIVE.md).
 - **Agent ↔ Agent / Publisher.** HyperDHT Noise streams authenticate both ends by key. Messages
   are length-prefixed CBOR frames of at most 8 MiB. The first message is `hello`, carrying
   capabilities. The remaining messages are `get`/`data`, `report`, `assignment`, `manifest` and
-  `trust`; see [phase4/AGENT.md](phase4/AGENT.md). Each creator has its own topic,
+  `trust`; see [phase4/AGENT.md](phase4/AGENT.md). The implementation is
+  `packages/native-network/src/wire.ts`. The Publisher Server and the desktop publisher speak it
+  as role `publisher`: they push trust and the signed assignment, answer `want`, serve `get` only
+  for chunks of active publications, and treat Agent `report`s as candidates that they verify by
+  fetching and hash-checking chunks. Each creator has its own topic,
   `H(CBOR(["teamshare/topic/v1", creatorRoot]))`.
 - **Browser ↔ Agent.** Signaling runs over HTTPS/WSS. WebRTC data channels use STUN/TURN, and
   TURN can be switched off. The Agent signs its answer (`teamshare/v1/webrtc-answer`) and the

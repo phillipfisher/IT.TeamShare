@@ -23,7 +23,7 @@ AgentDaemon (src/daemon.ts)
          ├─ state.json (creators, pins, blocklist, schedule, pause, assignments)
          ├─ chunks/ (ChunkStore, quota = storageBytes + liveBytes)
          ├─ manifests/<creator>/<id>.cbor
-         ├─ HyperDHT server + peer links (src/wire.ts)
+         ├─ HyperDHT server + peer links (PeerLink from @teamshare/native-network)
          ├─ scheduler loop → planRound → drops / hash-verified fetches via repair()
          ├─ claim verification, integrity scan, discovery/announce loops
          └─ optional WebRTC agents (one per signaling URL)
@@ -40,7 +40,10 @@ A future backup module would plug in the same way, reusing the shared engine (`C
 
 ### Agent wire protocol (v1)
 
-The protocol runs over HyperDHT Noise streams, which authenticate both ends by their Ed25519 keys.
+The protocol lives in `packages/native-network/src/wire.ts` (exported from
+`@teamshare/native-network` as `PeerLink`, `openSocket`, `encodeMessage`/`decodeMessage`), so the
+Agent, the Publisher Server and the desktop publisher share one implementation. It runs over
+HyperDHT Noise streams, which authenticate both ends by their Ed25519 keys.
 It uses length-prefixed CBOR frames, capped at 8 MiB. The first message is `hello`, carrying
 capabilities, region and role (`agent` or `publisher`); capabilities are negotiated with
 `@teamshare/protocol`. The other messages are:
@@ -54,7 +57,9 @@ capabilities, region and role (`agent` or `publisher`); capabilities are negotia
 | `trust`      | Root-signed delegations and revocations, so a relayed assignment can be verified.                      |
 
 A peer's role only affects counting: `publisher` peers are fetch sources but never counted as
-replicas.
+replicas. Agents send their `report`s to publisher peers too: the Publisher Server treats them as
+candidates and counts a replica only after fetching and hash-checking sampled chunks from the
+Agent itself (see [PUBLISHER.md](../phase5/PUBLISHER.md#agent-peer-protocol-server-and-desktop)).
 
 ### TeamShare module behaviour
 
