@@ -30,7 +30,7 @@ export interface Manifest {
   files?: FileEntry[];
 }
 
-interface Delegation {
+export interface Delegation {
   creator: Uint8Array;
   delegate: Uint8Array;
   role: "server" | "desktop" | "live";
@@ -40,7 +40,7 @@ interface Delegation {
   expires: number;
 }
 
-interface Signed<T> {
+export interface Signed<T> {
   v: number;
   type: string;
   body: T;
@@ -68,7 +68,7 @@ function domainMessage(domain: string, message: Uint8Array): Uint8Array {
   return out;
 }
 
-function decodeSigned<T>(bytes: Uint8Array, expected: string): Signed<T> {
+export function decodeSigned<T>(bytes: Uint8Array, expected: string): Signed<T> {
   const v = decode(bytes);
   if (typeof v !== "object" || v === null || Array.isArray(v) || v instanceof Uint8Array) {
     throw new Error("signed object must be a map");
@@ -82,7 +82,7 @@ function decodeSigned<T>(bytes: Uint8Array, expected: string): Signed<T> {
   return { v: ver, type, body: body as T, signer, sig };
 }
 
-function verifySigned(obj: Signed<unknown>): boolean {
+export function verifySigned(obj: Signed<unknown>): boolean {
   if (obj.sig.length !== 64 || obj.signer.length !== 32) return false;
   const payload = encode({
     v: obj.v,

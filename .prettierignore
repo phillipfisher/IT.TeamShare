@@ -4,3 +4,5 @@ node_modules
 docs
 LICENSE
 .github/copilot-instructions.md
+dist-embed
+dist-release

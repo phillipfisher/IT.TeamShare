@@ -261,29 +261,32 @@ The browser never serves content.
 
 ## Measured results
 
-These figures were measured on a single Windows host with real FFmpeg (ffmpeg-static), a real
-RTMP push (`ffmpeg -re` lavfi testsrc), real localhost sockets and real WebRTC.
+These figures come from the final validation run, in which all five packages' tests ran in parallel
+on a single Windows host. The setup used real FFmpeg (ffmpeg-static), a real RTMP push (`ffmpeg -re`
+lavfi testsrc), real localhost sockets and real WebRTC.
 
-| Measurement                                                          | Result                                                         |
-| -------------------------------------------------------------------- | -------------------------------------------------------------- |
-| First segment available after push start                             | ≈ 2.3 s                                                        |
-| Ingest bitrate (2-rung test ladder)                                  | ≈ 889 kbps                                                     |
-| Ingest → available (RTMP integration, 7 samples)                     | avg −3 ms, max 236 ms                                          |
-| Ingest → available during the E2E (browsers running)                 | avg −544 ms (Chrome run), −1343 ms (Edge run)                  |
-| Browser join (create → playing), public stream                       | Chrome 864 ms, Edge 2794 ms                                    |
-| Browser join, private stream (Chrome)                                | 868 ms                                                         |
-| Glass-to-glass-ish latency (segment pdt → playhead), public stream   | Chrome median 6727 ms, Edge median 7072 ms                     |
-| Glass-to-glass-ish latency, private stream (Chrome)                  | median 7967 ms                                                 |
-| DVR under a 700 kB quota                                             | 4033 ms span held in 525 773 bytes; 8 segments evicted oldest-first |
+| Measurement                                                        | Result                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| First segment available after push start                           | 2325 ms                                                             |
+| Ingest bitrate (2-rung test ladder)                                | 892 kbps                                                            |
+| Ingest → available (RTMP integration, 7 samples)                   | avg −15 ms, max 220 ms                                              |
+| Ingest → available during the browser E2E                         | avg 54 ms (Chrome run), 46 ms (Edge run)                            |
+| Browser join (create → playing), public stream                     | Chrome 1773 ms, Edge 2815 ms                                        |
+| Browser join, private stream (Chrome)                              | 189 ms                                                              |
+| Glass-to-glass-ish latency (segment pdt → playhead), public stream | Chrome median 7161 ms, Edge median 7370 ms                          |
+| Glass-to-glass-ish latency, private stream (Chrome)                | median 6946 ms                                                      |
+| DVR under a 700 kB quota                                           | 4033 ms span held in 525 773 bytes; 8 segments evicted oldest-first |
 
 How to read these numbers:
 
-- **Negative ingest → available values:**
-  - **What the metric is:** an estimate, measured as append time minus (publish anchor + cumulative media duration). It is not a true capture timestamp.
-  - **Why it can be negative:** it goes negative when the pusher delivers media faster than real time relative to the publish anchor (start-up burst or timer drift under load).
+- **Ingest → available:**
+  - **What the metric is:** append time minus (publish anchor + cumulative media duration). It is an estimate, not a true capture timestamp.
+  - **Why it can be slightly negative:** small negative values mean FFmpeg's start-up burst delivered media slightly ahead of real time.
   - **Clock dependence:** it is clock-dependent.
-- **Glass-to-glass (≈ 7–8 s) is within the 15–30 s goal from ADR-008:**
-  - **Host conditions:** all components ran on one host.
+- **Glass-to-glass:**
+  - **What it measures:** the time from the segment pdt to the playhead.
+  - **Composition:** about 7 s is mostly HLS.js's live sync distance (about 3 segments) plus one segment of encoding.
+  - **Against the goal:** it is under the 15–30 s goal in ADR-008.
   - **Real-world expectation:** real networks, TURN and multiple hops will add latency.
 
 **No latency or capacity guarantees are made.**
@@ -364,4 +367,5 @@ Run from the repo root with `npx --yes pnpm@12.29.0 exec vitest run packages/liv
 - **Encoder compatibility.** OBS/librtmp compatibility with the auth proxy is untested; only FFmpeg was used as the client. RTMPS is not supported (TLS termination is left to a reverse proxy).
 - **Browsers.** Safari and Firefox were not tested; the E2E covers Chrome and Edge.
 - **Clock dependence.** Latency figures depend on the publisher and viewer clocks.
+- **Bug fixed during validation.** Under CPU load, a lagging rendition made the watcher log the leading rendition's segment twice. Relays and browsers rejected the second copy as a fork, and the pdt drifted by one segment. This is fixed in `LiveSession.poll`, and the ingest test now asserts that every rendition/index pair is logged exactly once. The end record could also race a queued watcher pass; `finish()` now drains all passes, and `append` refuses entries after `end`.
 - **Key rotation.** Key rotation inside a stream (a new `keyEpoch`) is representable in the format but not exercised.

@@ -1,11 +1,15 @@
 import Hls from "hls.js";
 import {
   KeyDeniedError,
+  LiveFollower,
   type KeyProvider,
+  type LiveKeyProvider,
   type Manifest,
   type PeerPool,
+  type TrustBundle,
 } from "@teamshare/browser-core";
 import { createLoaderClass, masterUrl } from "./loader.js";
+import { createLiveLoaderClass, liveMasterUrl } from "./live.js";
 
 export interface PlayerOptions {
   manifest: Manifest;
@@ -15,6 +19,23 @@ export interface PlayerOptions {
   title?: string;
   autoplay?: boolean;
   parallel?: number;
+  onLoaded?: (path: string, bytes: number, ms: number) => void;
+}
+
+export interface LivePlayerOptions {
+  live: {
+    pool: PeerPool;
+    /** Pinned creator root plus its signed delegations (role "live") and revocations. */
+    trust: TrustBundle;
+    stream: string;
+    refreshMs?: number;
+  };
+  /** Required for private streams; the CMS decides entitlement. */
+  keyProvider?: LiveKeyProvider;
+  title?: string;
+  autoplay?: boolean;
+  /** Verified segments per rendition required before playback starts (default 3). */
+  minSegments?: number;
   onLoaded?: (path: string, bytes: number, ms: number) => void;
 }
 
@@ -53,10 +74,12 @@ export class TeamSharePlayer {
   private volume: HTMLInputElement;
   private quality: HTMLSelectElement;
   private fsBtn: HTMLButtonElement;
+  /** Set for live streams: the verified signed-log follower feeding HLS.js. */
+  follower: LiveFollower | null = null;
 
   private constructor(
     container: HTMLElement,
-    private readonly opts: PlayerOptions,
+    private readonly opts: PlayerOptions | LivePlayerOptions,
   ) {
     this.root = el("div", "ts-player", {
       tabindex: "0",
@@ -120,6 +143,90 @@ export class TeamSharePlayer {
     return p;
   }
 
+  /** Live stream player: playlists are synthesised from the verified signed live log. */
+  static async createLive(
+    container: HTMLElement,
+    opts: LivePlayerOptions,
+  ): Promise<TeamSharePlayer> {
+    const p = new TeamSharePlayer(container, opts);
+    p.root.setAttribute("data-live", "true");
+    await p.startLive(opts);
+    return p;
+  }
+
+  /**
+   * Distance between now and the program date time being played (signed segment pdt), in ms.
+   * An estimate of glass-to-glass latency; it relies on the publisher and viewer clocks.
+   */
+  liveLatencyMs(): number | null {
+    const d = this.hls?.playingDate;
+    return d ? Date.now() - d.getTime() : null;
+  }
+
+  private async startLive(o: LivePlayerOptions): Promise<void> {
+    if (!Hls.isSupported()) {
+      this.showError(
+        "This browser lacks Media Source Extensions; TeamShare cannot verify native HLS playback.",
+      );
+      return;
+    }
+    const follower = new LiveFollower({
+      pool: o.live.pool,
+      trust: o.live.trust,
+      stream: o.live.stream,
+      ...(o.live.refreshMs ? { refreshMs: o.live.refreshMs } : {}),
+      onUpdate: () => this.applyLivePolicy(),
+    });
+    this.follower = follower;
+    try {
+      this.setStatus("Connecting to live stream…");
+      await follower.start();
+      const enc = follower.log.start?.encryption;
+      if (enc) {
+        if (!o.keyProvider) {
+          this.showError("This stream is private and no key service is configured.");
+          return;
+        }
+        this.setStatus("Checking access…");
+        follower.key = await o.keyProvider(o.live.stream, enc.keyEpoch);
+      }
+      this.setStatus("Waiting for live video…");
+      await follower.ready(o.minSegments ?? 3);
+    } catch (e) {
+      follower.stop();
+      this.showError(
+        e instanceof KeyDeniedError
+          ? "You do not have access to this stream."
+          : `Could not start live stream: ${(e as Error).message}`,
+      );
+      return;
+    }
+    const Loader = createLiveLoaderClass({
+      follower,
+      ...(o.onLoaded ? { onLoaded: o.onLoaded } : {}),
+    });
+    const hls = new Hls({ loader: Loader as never, enableWorker: true, lowLatencyMode: false });
+    this.hls = hls;
+    this.attach(hls, o.autoplay);
+    hls.loadSource(liveMasterUrl(o.live.stream));
+  }
+
+  /** Caps adaptive quality to the renditions the newest signed policy still offers. */
+  private applyLivePolicy(): void {
+    const hls = this.hls;
+    const log = this.follower?.log;
+    if (!hls || !log) return;
+    if (log.end) this.setStatus("Stream ended");
+    const allowed = new Set(log.allowed);
+    let cap = -1;
+    hls.levels.forEach((l, i) => {
+      const name = /media-([^/]+)\.m3u8$/.exec(l.uri)?.[1];
+      if (name && allowed.has(name)) cap = Math.max(cap, i);
+    });
+    const next = cap === hls.levels.length - 1 ? -1 : cap;
+    if (hls.autoLevelCapping !== next) hls.autoLevelCapping = next;
+  }
+
   private setStatus(text: string): void {
     this.status.textContent = text;
   }
@@ -132,7 +239,9 @@ export class TeamSharePlayer {
   }
 
   private async start(): Promise<void> {
-    const m = this.opts.manifest;
+    const o = this.opts;
+    if (!("manifest" in o)) return;
+    const m = o.manifest;
     if (!Hls.isSupported()) {
       // Native HLS cannot use a custom loader, so bytes could not be verified. Refuse honestly.
       this.showError(
@@ -142,13 +251,13 @@ export class TeamSharePlayer {
     }
     let key: Uint8Array | undefined;
     if (m.encryption) {
-      if (!this.opts.keyProvider) {
+      if (!o.keyProvider) {
         this.showError("This video is private and no key service is configured.");
         return;
       }
       try {
         this.setStatus("Checking access…");
-        key = await this.opts.keyProvider(m);
+        key = await o.keyProvider(m);
       } catch (e) {
         this.showError(
           e instanceof KeyDeniedError
@@ -160,13 +269,18 @@ export class TeamSharePlayer {
     }
     const Loader = createLoaderClass({
       manifest: m,
-      pool: this.opts.pool,
+      pool: o.pool,
       ...(key ? { key } : {}),
-      ...(this.opts.parallel ? { parallel: this.opts.parallel } : {}),
-      ...(this.opts.onLoaded ? { onLoaded: this.opts.onLoaded } : {}),
+      ...(o.parallel ? { parallel: o.parallel } : {}),
+      ...(o.onLoaded ? { onLoaded: o.onLoaded } : {}),
     });
     const hls = new Hls({ loader: Loader as never, enableWorker: true, lowLatencyMode: false });
     this.hls = hls;
+    this.attach(hls, o.autoplay);
+    hls.loadSource(masterUrl(m));
+  }
+
+  private attach(hls: Hls, autoplay: boolean | undefined): void {
     hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
       this.quality.replaceChildren(new Option("Auto", "-1"));
       data.levels.forEach((l, i) =>
@@ -174,7 +288,7 @@ export class TeamSharePlayer {
       );
       this.root.setAttribute("data-state", "ready");
       this.setStatus("Ready");
-      if (this.opts.autoplay) void this.video.play().catch(() => undefined);
+      if (autoplay) void this.video.play().catch(() => undefined);
     });
     hls.on(Hls.Events.LEVEL_SWITCHED, (_e, data) => {
       this.root.setAttribute("data-level", String(data.level));
@@ -186,7 +300,6 @@ export class TeamSharePlayer {
       }
     });
     hls.attachMedia(this.video);
-    hls.loadSource(masterUrl(m));
   }
 
   private wire(): void {
@@ -211,6 +324,7 @@ export class TeamSharePlayer {
         this.root.setAttribute("data-state", "paused");
     });
     v.addEventListener("waiting", () => this.setStatus("Buffering…"));
+    v.addEventListener("ended", () => this.root.setAttribute("data-state", "ended"));
     v.addEventListener("playing", () => this.setStatus("Playing"));
     v.addEventListener("volumechange", () => {
       this.muteBtn.textContent = v.muted ? "Unmute" : "Mute";
@@ -288,6 +402,7 @@ export class TeamSharePlayer {
   }
 
   destroy(): void {
+    this.follower?.stop();
     this.hls?.destroy();
     this.hls = null;
     this.root.remove();

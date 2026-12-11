@@ -3,6 +3,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 
 export * from "./manifest.js";
 export * from "./fetcher.js";
+export * from "./live.js";
 
 /** Must match @teamshare/webrtc-gateway. */
 const RESPONSE_HEADER = 6;

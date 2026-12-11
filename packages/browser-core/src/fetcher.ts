@@ -83,9 +83,29 @@ export class PeerPool {
   }
 
   /** Returns bytes whose BLAKE2b-256 equals `expectedHex`, or throws ChunkUnavailableError. */
-  async get(
+  get(
     expectedHex: string,
     limit: number,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<Uint8Array> {
+    return this.getWith(
+      expectedHex,
+      limit,
+      (b) => hex(hash32(b)) === expectedHex,
+      signal,
+      timeoutMs,
+    );
+  }
+
+  /**
+   * Like `get` for ids that are not content hashes (e.g. signed live log slots): `accept` must
+   * verify the bytes (signature check); peers serving bytes that fail it are excluded.
+   */
+  async getWith(
+    expectedHex: string,
+    limit: number,
+    accept: (bytes: Uint8Array) => boolean,
     signal?: AbortSignal,
     timeoutMs?: number,
   ): Promise<Uint8Array> {
@@ -109,7 +129,7 @@ export class PeerPool {
           s.failures++;
           continue;
         }
-        if (hex(hash32(bytes)) !== expectedHex) {
+        if (!accept(bytes)) {
           this.report.rejectedChunks++;
           this.banned.add(peer);
           continue;
@@ -132,7 +152,7 @@ export class PeerPool {
       const res = await fetch(this.opts.fallbackUrl(expectedHex), signal ? { signal } : {});
       if (res.ok) {
         const bytes = new Uint8Array(await res.arrayBuffer());
-        if (bytes.length <= limit && hex(hash32(bytes)) === expectedHex) {
+        if (bytes.length <= limit && accept(bytes)) {
           this.report.fallbackChunks++;
           return bytes;
         }
