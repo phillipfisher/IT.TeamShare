@@ -10,6 +10,7 @@ export default tseslint.config(
       "coverage/**",
       "dist-embed/**",
       "dist-release/**",
+      "dist-bundles/**",
       "deploy/compose/.work/**",
     ],
   },

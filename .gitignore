@@ -5,3 +5,4 @@ coverage/
 .data/
 dist-embed/
 dist-release/
+dist-bundles/
