@@ -237,6 +237,25 @@ importers:
         specifier: 5.2.2
         version: 5.2.2(bare-buffer@3.7.4)(bare-events@2.10.3)(bare-url@2.7.0)
 
+  packages/distributed-engine:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@teamshare/native-network':
+        specifier: workspace:*
+        version: link:../native-network
+      '@teamshare/storage':
+        specifier: workspace:*
+        version: link:../storage
+      hyperdht:
+        specifier: 6.37.0
+        version: 6.37.0(bare-buffer@3.7.4)(bare-url@2.7.0)
+
   packages/native-network:
     dependencies:
       '@teamshare/crypto':

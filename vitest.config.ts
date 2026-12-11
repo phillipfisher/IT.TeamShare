@@ -12,6 +12,7 @@ export default defineConfig({
       "@teamshare/native-network": src("native-network"),
       "@teamshare/webrtc-gateway": src("webrtc-gateway"),
       "@teamshare/browser-core": src("browser-core"),
+      "@teamshare/distributed-engine": src("distributed-engine"),
     },
   },
   test: {

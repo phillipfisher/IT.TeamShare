@@ -1,0 +1,26 @@
+{
+  "name": "@teamshare/distributed-engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@teamshare/crypto": "workspace:*",
+    "@teamshare/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@teamshare/native-network": "workspace:*",
+    "@teamshare/storage": "workspace:*",
+    "hyperdht": "6.37.0"
+  }
+}
