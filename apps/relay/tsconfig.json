@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/crypto" },
+    { "path": "../../packages/protocol" },
+    { "path": "../../packages/webrtc-gateway" },
+    { "path": "../../packages/native-network" },
+    { "path": "../../packages/verification" }
+  ]
+}

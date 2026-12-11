@@ -18,8 +18,19 @@
       "@teamshare/replication": ["./packages/replication/src/index.ts"],
       "@teamshare/verification": ["./packages/verification/src/index.ts"],
       "@teamshare/media": ["./packages/media/src/index.ts"],
-      "@teamshare/player": ["./packages/player/src/index.ts"]
+      "@teamshare/player": ["./packages/player/src/index.ts"],
+      "@teamshare/publisher-core": ["./packages/publisher-core/src/index.ts"],
+      "@teamshare/live": ["./packages/live/src/index.ts"],
+      "@teamshare/agent": ["./apps/agent/src/index.ts"],
+      "@teamshare/publisher-server": ["./apps/publisher-server/src/index.ts"],
+      "@teamshare/relay": ["./apps/relay/src/index.ts"]
     }
   },
-  "include": ["packages/*/test", "packages/*/src/*.d.ts", "vitest.config.ts"]
+  "include": [
+    "packages/*/test",
+    "packages/*/src/*.d.ts",
+    "apps/*/test",
+    "apps/*/src/*.d.ts",
+    "vitest.config.ts"
+  ]
 }

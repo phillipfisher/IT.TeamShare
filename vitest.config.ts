@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
+const app = (p: string) => fileURLToPath(new URL(`./apps/${p}/src/index.ts`, import.meta.url));
 
 export default defineConfig({
   resolve: {
@@ -18,6 +19,11 @@ export default defineConfig({
       "@teamshare/verification": src("verification"),
       "@teamshare/media": src("media"),
       "@teamshare/player": src("player"),
+      "@teamshare/publisher-core": src("publisher-core"),
+      "@teamshare/live": src("live"),
+      "@teamshare/agent": app("agent"),
+      "@teamshare/publisher-server": app("publisher-server"),
+      "@teamshare/relay": app("relay"),
     },
   },
   test: {

@@ -1,0 +1,28 @@
+{
+  "name": "@teamshare/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@teamshare/crypto": "workspace:*",
+    "@teamshare/protocol": "workspace:*",
+    "@teamshare/storage": "workspace:*",
+    "@teamshare/native-network": "workspace:*",
+    "@teamshare/webrtc-gateway": "workspace:*",
+    "@teamshare/replication": "workspace:*",
+    "@teamshare/distributed-engine": "workspace:*",
+    "@teamshare/verification": "workspace:*"
+  }
+}

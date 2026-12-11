@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/crypto" },
+    { "path": "../../packages/protocol" },
+    { "path": "../../packages/storage" },
+    { "path": "../../packages/media" },
+    { "path": "../../packages/publisher-core" },
+    { "path": "../../packages/replication" },
+    { "path": "../../packages/native-network" }
+  ]
+}

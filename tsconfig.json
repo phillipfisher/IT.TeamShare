@@ -13,6 +13,11 @@
     { "path": "packages/replication" },
     { "path": "packages/verification" },
     { "path": "packages/media" },
-    { "path": "packages/player" }
+    { "path": "packages/player" },
+    { "path": "packages/publisher-core" },
+    { "path": "packages/live" },
+    { "path": "apps/agent" },
+    { "path": "apps/publisher-server" },
+    { "path": "apps/relay" }
   ]
 }

@@ -222,6 +222,81 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@24.19.5)(supports-color@7.2.0)
 
+  apps/agent:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@teamshare/distributed-engine':
+        specifier: workspace:*
+        version: link:../../packages/distributed-engine
+      '@teamshare/native-network':
+        specifier: workspace:*
+        version: link:../../packages/native-network
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@teamshare/replication':
+        specifier: workspace:*
+        version: link:../../packages/replication
+      '@teamshare/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      '@teamshare/verification':
+        specifier: workspace:*
+        version: link:../../packages/verification
+      '@teamshare/webrtc-gateway':
+        specifier: workspace:*
+        version: link:../../packages/webrtc-gateway
+
+  apps/publisher-server:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@teamshare/media':
+        specifier: workspace:*
+        version: link:../../packages/media
+      '@teamshare/native-network':
+        specifier: workspace:*
+        version: link:../../packages/native-network
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@teamshare/publisher-core':
+        specifier: workspace:*
+        version: link:../../packages/publisher-core
+      '@teamshare/replication':
+        specifier: workspace:*
+        version: link:../../packages/replication
+      '@teamshare/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
+
+  apps/relay:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@teamshare/native-network':
+        specifier: workspace:*
+        version: link:../../packages/native-network
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@teamshare/verification':
+        specifier: workspace:*
+        version: link:../../packages/verification
+      '@teamshare/webrtc-gateway':
+        specifier: workspace:*
+        version: link:../../packages/webrtc-gateway
+      node-turn:
+        specifier: 0.0.6
+        version: 0.0.6(supports-color@7.2.0)
+
   packages/browser-core:
     dependencies:
       '@noble/ciphers':
@@ -273,6 +348,18 @@ importers:
         specifier: 6.37.0
         version: 6.37.0(bare-buffer@3.7.4)(bare-url@2.7.0)
 
+  packages/live:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/media':
+        specifier: workspace:*
+        version: link:../media
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/media:
     dependencies:
       '@teamshare/crypto':
@@ -311,6 +398,27 @@ importers:
       '@teamshare/crypto':
         specifier: workspace:*
         version: link:../crypto
+
+  packages/publisher-core:
+    dependencies:
+      '@teamshare/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@teamshare/media':
+        specifier: workspace:*
+        version: link:../media
+      '@teamshare/native-network':
+        specifier: workspace:*
+        version: link:../native-network
+      '@teamshare/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@teamshare/replication':
+        specifier: workspace:*
+        version: link:../replication
+      '@teamshare/storage':
+        specifier: workspace:*
+        version: link:../storage
 
   packages/replication:
     dependencies:
@@ -1363,6 +1471,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   js-tokens@9.0.1:
     resolution: {integrity: sha512-mxa9E9ITFOt0ban3j6L5MpjwegGz6lBQmM1IJkWeBZGcMxto50+eWdjC/52xDbS2vy0k7vIMK0Fe2wfL9OQSpQ==}
@@ -2814,6 +2925,8 @@ snapshots:
       is-extglob: 2.1.1
 
   isexe@2.0.0: {}
+
+  jose@6.3.1: {}
 
   js-tokens@9.0.1: {}
 
