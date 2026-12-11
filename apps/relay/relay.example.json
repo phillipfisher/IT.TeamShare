@@ -1,0 +1,28 @@
+{
+  "publicHost": "relay.example.net",
+  "region": "eu",
+  "dht": { "enabled": true, "mode": "isolated", "host": "0.0.0.0", "port": 49737 },
+  "signaling": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8443,
+    "publicUrl": "wss://relay.example.net/signal"
+  },
+  "turn": {
+    "enabled": true,
+    "mode": "external",
+    "realm": "relay.example.net",
+    "urls": [
+      "turn:relay.example.net:3478?transport=udp",
+      "turns:relay.example.net:5349?transport=tcp"
+    ],
+    "credentialTtlSeconds": 600,
+    "credentialsPerIpPerMinute": 10,
+    "quotas": { "maxAllocationsPerUser": 4, "maxBpsPerAllocation": 2500000 }
+  },
+  "http": { "host": "0.0.0.0", "port": 8080, "requestsPerIpPerMinute": 120 },
+  "announcements": { "enabled": true, "capacity": { "maxSessions": 1000, "bandwidthMbps": 100 } },
+  "contribution": { "enabled": true },
+  "publicStats": { "collect": true, "optIn": false },
+  "analytics": { "enabled": true }
+}
