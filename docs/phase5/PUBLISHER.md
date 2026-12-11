@@ -431,11 +431,12 @@ up immediately, while seeding starts in the background.
 
 ## Bugs / gaps found in other packages (not modified — out of scope)
 
-1. `@teamshare/protocol` `CatalogReplica` cannot replay history when:
-   - a delegation that signed old entries has since expired or been revoked; or
-   - a tombstone removed the manifest an old entry refers to.
-
-   Long-lived catalogs need snapshot or compaction support.
+1. Fixed: `@teamshare/protocol` `CatalogReplica` could not replay history signed by delegations
+   that later expired or were revoked, or that referenced tombstoned manifests. Replicas now
+   bootstrap from a signed `catalog-checkpoint` (`GET /api/catalog/checkpoint`,
+   `CatalogWriter.checkpoint()`, `CatalogReplica.fromCheckpoint`). The checkpoint must be signed
+   by a key currently delegated for `server`/`catalog`, and manifests are accepted by the hash it
+   endorses.
 2. Fixed: `@teamshare/replication` policies now carry an optional signed `chunkCount` for
    multi-file packages (set by `AssignmentIssuer` when it differs from
    `ceil(size/chunkSize)`); previously Agents rejected HLS package manifests.

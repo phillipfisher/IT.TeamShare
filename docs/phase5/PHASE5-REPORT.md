@@ -49,7 +49,7 @@ The cross-package bugs the worker found are recorded in `PUBLISHER.md`:
 - The multi-file policy chunk count was fixed in `2c746ed`. Agents previously rejected HLS
   package manifests.
 - Missing FFmpeg protocol whitelisting was fixed in the same commit.
-- Still open: `CatalogReplica` cannot replay history signed by expired or revoked delegations.
+- Fixed after the phase: replicas bootstrap from a signed catalog checkpoint (`GET /api/catalog/checkpoint`), so history signed by expired or revoked delegations no longer has to be replayed.
 - Still open: `packageHls` holds whole packages in memory.
 
 ## CMS changes required, pending approval (ADR-005; CMS repos unchanged)
