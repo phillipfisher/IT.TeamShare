@@ -1,0 +1,230 @@
+# TeamShare local demo (Phase 8). PRE-RELEASE, NOT PRODUCTION-READY. Tested on localhost/CI only.
+#
+#   docker compose -f deploy/compose/docker-compose.yml up -d --build
+#   deploy/compose/smoke.sh            # end-to-end check (builds, publishes, verifies, tears down)
+#
+# Services (all non-root, no privileged mode, all capabilities dropped, read-only root fs):
+#   init            one-shot: generates the creator root key, server delegation, KEK, CSRF secret,
+#                   relay secrets and the TEST FIXTURE CMS key pair into named volumes
+#   relay           isolated HyperDHT bootstrap + WS signaling + embedded dev TURN credentials
+#   publisher-server  authoritative catalog, job API, dashboard (http://localhost:8080/dashboard/)
+#   bridge          DEMO ADAPTER: hands Publisher Server content to Agents (see scripts/bridge.mjs)
+#   agent1..3       independent volunteer Agents, each with its own volume
+#   cms-fixture     TEST FIXTURE (profile "tools"), mints CMS-shaped JWTs. NOT THE REAL CMS.
+# See docs/DEPLOYMENT.md.
+
+name: teamshare-demo
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  user: "node"
+  restart: unless-stopped
+
+x-agent-image: &agent-image
+  image: teamshare-demo/agent:local
+  build:
+    context: ../..
+    dockerfile: apps/agent/Dockerfile
+
+x-publisher-image: &publisher-image
+  image: teamshare-demo/publisher-server:local
+  build:
+    context: ../..
+    dockerfile: apps/publisher-server/Dockerfile
+
+x-agent: &agent
+  <<: [*hardening, *agent-image]
+  command: ["start"]
+  depends_on:
+    relay: { condition: service_healthy }
+  environment: &agent-env
+    TEAMSHARE_CONFIG: /etc/teamshare/agent.json
+    TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
+    TEAMSHARE_NETWORK_NAME: teamshare-demo
+    TEAMSHARE_STORAGE_BYTES: 512 MiB
+    TEAMSHARE_LIVE_BYTES: 64 MiB
+    TEAMSHARE_SIGNALING_URLS: ws://172.30.0.10:8443
+    TEAMSHARE_LOG_LEVEL: info
+  healthcheck:
+    test: ["CMD", "node", "dist/main.js", "status"]
+    interval: 10s
+    timeout: 10s
+    start_period: 20s
+  deploy:
+    resources:
+      limits: { cpus: "1.0", memory: 384m }
+
+services:
+  init:
+    <<: *publisher-image
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "node"
+    restart: "no"
+    entrypoint: ["node", "/app/demo/init.mjs"]
+    command: []
+    environment:
+      DEMO_SIGNALING_URLS: ws://172.30.0.10:8443
+    volumes:
+      - demo-secrets:/data
+      - cms-fixture-keys:/home/node
+      - ./scripts:/app/demo:ro
+    network_mode: none
+    healthcheck: { disable: true }
+
+  relay:
+    <<: *hardening
+    image: teamshare-demo/relay:local
+    build:
+      context: ../..
+      dockerfile: apps/relay/Dockerfile
+    depends_on:
+      init: { condition: service_completed_successfully }
+    environment:
+      TEAMSHARE_RELAY_CONFIG: /config/relay.json
+      TEAMSHARE_RELAY_OPERATOR_SEED_FILE: /run/teamshare-demo/relay-operator.seed
+      TEAMSHARE_RELAY_TURN_SECRET_FILE: /run/teamshare-demo/turn-secret
+      TEAMSHARE_RELAY_ADMIN_TOKEN_FILE: /run/teamshare-demo/relay-admin-token
+    volumes:
+      - ./relay.json:/config/relay.json:ro
+      - demo-secrets:/run/teamshare-demo:ro
+    ports:
+      - "127.0.0.1:8081:8080" # relay HTTP API (health, announcements, TURN credentials)
+      - "127.0.0.1:8443:8443" # WS signaling (put TLS in front of it in production: wss://)
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      teamshare: { ipv4_address: 172.30.0.10 }
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256m }
+
+  publisher-server:
+    <<: [*hardening, *publisher-image]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      relay: { condition: service_healthy }
+    environment:
+      TEAMSHARE_DATA_DIR: /data
+      TEAMSHARE_HOST: 0.0.0.0
+      TEAMSHARE_PORT: "8080"
+      TEAMSHARE_PUBLIC_ORIGIN: http://localhost:8080
+      TEAMSHARE_CREATOR_ROOT_FILE: /run/teamshare-demo/creator-root.pub
+      TEAMSHARE_SERVER_KEY_SEED_FILE: /run/teamshare-demo/server-key.seed
+      TEAMSHARE_DELEGATIONS_FILE: /run/teamshare-demo/server.delegation
+      TEAMSHARE_KEK_FILE: /run/teamshare-demo/kek
+      TEAMSHARE_CSRF_SECRET_FILE: /run/teamshare-demo/csrf-secret
+      TEAMSHARE_DHT_SEED_FILE: /run/teamshare-demo/publisher-dht.seed
+      # TEST FIXTURE public key standing in for the CMS signing key. NOT the real CMS.
+      TEAMSHARE_CMS_JWK_FILE: /run/teamshare-demo/cms-fixture.public.jwk.json
+      TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
+      TEAMSHARE_DHT_NAME: teamshare-demo
+      TEAMSHARE_QUOTA_BYTES: "2147483648"
+      TEAMSHARE_MAX_UPLOAD_BYTES: "268435456"
+      TEAMSHARE_STORAGE_LOW_BYTES: "104857600"
+    volumes:
+      - publisher-data:/data
+      - demo-secrets:/run/teamshare-demo:ro
+    ports:
+      - "127.0.0.1:8080:8080" # dashboard + job API (TLS reverse proxy in production)
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [teamshare]
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1g }
+
+  bridge:
+    <<: [*hardening, *agent-image]
+    entrypoint: ["/usr/bin/tini", "--", "node", "/app/demo/bridge.mjs"]
+    command: []
+    depends_on:
+      publisher-server: { condition: service_healthy }
+    environment:
+      BRIDGE_PUBLISHER_URL: http://publisher-server:8080
+      BRIDGE_SECRETS_DIR: /run/teamshare-demo
+      TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
+      TEAMSHARE_NETWORK_NAME: teamshare-demo
+    volumes:
+      - demo-secrets:/run/teamshare-demo:ro
+      - ./scripts:/app/demo:ro
+    healthcheck: { disable: true }
+    networks: [teamshare]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512m }
+
+  agent1:
+    <<: *agent
+    environment: { <<: *agent-env, TEAMSHARE_REGION: eu }
+    volumes:
+      - agent1-data:/data
+      - ./agent.json:/etc/teamshare/agent.json:ro
+    networks: [teamshare]
+
+  agent2:
+    <<: *agent
+    environment: { <<: *agent-env, TEAMSHARE_REGION: na }
+    volumes:
+      - agent2-data:/data
+      - ./agent.json:/etc/teamshare/agent.json:ro
+    networks: [teamshare]
+
+  agent3:
+    <<: *agent
+    environment: { <<: *agent-env, TEAMSHARE_REGION: as }
+    volumes:
+      - agent3-data:/data
+      - ./agent.json:/etc/teamshare/agent.json:ro
+    networks: [teamshare]
+
+  # TEST FIXTURE - NOT THE REAL CMS. Mints CMS-shaped ES256 JWTs with the locally generated key:
+  #   docker compose -f deploy/compose/docker-compose.yml run --rm -T cms-fixture --role con_publisher
+  cms-fixture:
+    <<: *publisher-image
+    profiles: ["tools"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "node"
+    restart: "no"
+    entrypoint: ["node", "/app/demo/cms-fixture.mjs"]
+    command: []
+    volumes:
+      - cms-fixture-keys:/run/cms-fixture:ro
+      - ./scripts:/app/demo:ro
+    network_mode: none
+    healthcheck: { disable: true }
+
+networks:
+  teamshare:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  demo-secrets:
+  cms-fixture-keys:
+  publisher-data:
+  agent1-data:
+  agent2-data:
+  agent3-data:

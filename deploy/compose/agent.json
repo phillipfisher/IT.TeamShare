@@ -1,0 +1,12 @@
+{
+  "modules": {
+    "teamshare": {
+      "discoveryIntervalMs": 5000,
+      "announceIntervalMs": 15000,
+      "verifyIntervalMs": 10000,
+      "maxRoundDelayMs": 10000,
+      "requestTimeoutMs": 15000,
+      "connectTimeoutMs": 10000
+    }
+  }
+}

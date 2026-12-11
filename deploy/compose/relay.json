@@ -1,0 +1,30 @@
+{
+  "publicHost": "172.30.0.10",
+  "region": "eu",
+  "development": true,
+  "dht": {
+    "enabled": true,
+    "mode": "isolated",
+    "host": "0.0.0.0",
+    "port": 49737,
+    "networkName": "teamshare-demo"
+  },
+  "signaling": { "enabled": true, "host": "0.0.0.0", "port": 8443 },
+  "turn": {
+    "enabled": true,
+    "mode": "embedded",
+    "realm": "teamshare-demo",
+    "host": "0.0.0.0",
+    "port": 3478,
+    "relayIp": "172.30.0.10",
+    "minPort": 49160,
+    "maxPort": 49200,
+    "credentialTtlSeconds": 600,
+    "credentialsPerIpPerMinute": 30
+  },
+  "http": { "host": "0.0.0.0", "port": 8080, "requestsPerIpPerMinute": 600 },
+  "announcements": { "enabled": true, "capacity": { "maxSessions": 50, "bandwidthMbps": 10 } },
+  "contribution": { "enabled": true },
+  "publicStats": { "collect": true, "optIn": false },
+  "analytics": { "enabled": true }
+}

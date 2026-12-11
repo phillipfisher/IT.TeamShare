@@ -59,3 +59,16 @@ jobs:
           else
             docker buildx build $args .
           fi
+
+  # Phase 8 local demo: relay + Publisher Server + bridge + 3 Agents on a private compose network,
+  # TEST FIXTURE CMS JWTs, real HyperDHT replication. See deploy/compose and docs/DEPLOYMENT.md.
+  compose-smoke:
+    name: compose demo smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions
+        run: docker version && docker compose version && jq --version
+      - name: Run compose smoke test
+        run: bash deploy/compose/smoke.sh
