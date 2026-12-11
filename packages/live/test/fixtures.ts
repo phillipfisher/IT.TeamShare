@@ -27,9 +27,22 @@ export async function haveFfmpeg(): Promise<boolean> {
   return ok;
 }
 
+/**
+ * FFmpeg used for the SRT test (listener and pusher). ffmpeg-static's Linux build accepts SRT
+ * connections as a listener but never delivers data, so on Linux a distro build must be supplied via
+ * TEAMSHARE_SRT_FFMPEG (CI installs one); production containers use Debian's ffmpeg.
+ */
+export const srtFfmpeg: string | null =
+  process.env["TEAMSHARE_SRT_FFMPEG"] ?? (process.platform === "linux" ? null : tools.ffmpeg);
+
 export async function haveSrt(): Promise<boolean> {
-  const r = await run(tools.ffmpeg, ["-hide_banner", "-protocols"]).catch(() => null);
-  return !!r && /^\s*srt\s*$/m.test(r.stdout);
+  const required = process.env["TEAMSHARE_REQUIRE_SRT"] === "1";
+  const r = srtFfmpeg
+    ? await run(srtFfmpeg, ["-hide_banner", "-protocols"]).catch(() => null)
+    : null;
+  const ok = !!r && /^\s*srt\s*$/m.test(r.stdout);
+  if (!ok && required) throw new Error("TEAMSHARE_REQUIRE_SRT=1 but no SRT-capable FFmpeg is set");
+  return ok;
 }
 
 /** Work directories live under packages/live/.data (git-ignored), never in the OS temp dir. */
@@ -82,9 +95,10 @@ export const streamKey = (): string => Buffer.from(randomBytes(24)).toString("ba
 export function startPush(
   url: string,
   seconds: number,
+  ffmpeg: string = tools.ffmpeg,
 ): { child: ChildProcess; done: Promise<number | null>; stderr: () => string } {
   const child = spawn(
-    tools.ffmpeg,
+    ffmpeg,
     [
       "-hide_banner",
       "-nostdin",

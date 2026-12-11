@@ -27,6 +27,12 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run format
+      - name: Distro FFmpeg for the SRT ingest test (ffmpeg-static's Linux SRT listener never delivers data)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          echo "TEAMSHARE_SRT_FFMPEG=/usr/bin/ffmpeg" >> "$GITHUB_ENV"
       - run: pnpm run test
         env:
           # GitHub-hosted runners ship Chrome (and Edge); fail rather than silently skip browser E2E.
@@ -34,4 +40,5 @@ jobs:
           TEAMSHARE_BROWSERS: chrome,msedge
           # ffmpeg-static/ffprobe-static are dev dependencies; encoding tests must not skip in CI.
           TEAMSHARE_REQUIRE_FFMPEG: "1"
+          TEAMSHARE_REQUIRE_SRT: "1"
       - run: pnpm run licenses:check

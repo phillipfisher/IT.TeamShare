@@ -133,36 +133,50 @@ const freePort = (host: string): Promise<number> =>
  * induction is stateless on the listener (SYN cookie), so probing does not disturb it.
  */
 export function srtListening(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  const pkt = Buffer.alloc(64);
+  pkt.writeUInt32BE(0x80000000, 0); // control packet, type 0 = handshake
+  pkt.writeUInt32BE(4, 16); // HSv4 caller induction
+  pkt.writeUInt16BE(2, 22); // extension field: UDT_DGRAM
+  pkt.writeUInt32BE(Math.floor(Math.random() * 0x7fffffff), 24); // initial sequence number
+  pkt.writeUInt32BE(1500, 28); // MTU
+  pkt.writeUInt32BE(8192, 32); // flow window
+  pkt.writeUInt32BE(1, 36); // handshake type: induction
+  pkt.writeUInt32BE(Math.floor(Math.random() * 0x3fffffff) + 1, 40); // socket id
   return new Promise((resolve) => {
-    const sock = createSocket(isIPv6(host) ? "udp6" : "udp4");
-    const pkt = Buffer.alloc(64);
-    pkt.writeUInt32BE(0x80000000, 0); // control packet, type 0 = handshake
-    pkt.writeUInt32BE(4, 16); // HSv4 caller induction
-    pkt.writeUInt16BE(2, 22); // extension field: UDT_DGRAM
-    pkt.writeUInt32BE(Math.floor(Math.random() * 0x7fffffff), 24); // initial sequence number
-    pkt.writeUInt32BE(1500, 28); // MTU
-    pkt.writeUInt32BE(8192, 32); // flow window
-    pkt.writeUInt32BE(1, 36); // handshake type: induction
-    pkt.writeUInt32BE(Math.floor(Math.random() * 0x3fffffff) + 1, 40); // socket id
     let done = false;
+    let sock: ReturnType<typeof createSocket> | null = null;
+    const closeSock = (): void => {
+      try {
+        sock?.close();
+      } catch {
+        // already closed
+      }
+      sock = null;
+    };
     const finish = (ok: boolean): void => {
       if (done) return;
       done = true;
       clearInterval(tick);
       clearTimeout(timer);
-      sock.close();
+      closeSock();
       resolve(ok);
     };
-    sock.on("message", (msg) => {
-      if (msg.length >= 64 && msg.readUInt32BE(0) >>> 16 === 0x8000) finish(true);
-    });
-    sock.on("error", () => undefined);
-    const send = (): void => {
-      if (!done) sock.send(pkt, port, host, () => undefined);
+    // A fresh socket per attempt: on Windows an ICMP port-unreachable from an early probe can leave
+    // a UDP socket unable to receive later replies.
+    const attempt = (): void => {
+      if (done) return;
+      closeSock();
+      const s = createSocket(isIPv6(host) ? "udp6" : "udp4");
+      sock = s;
+      s.on("message", (msg) => {
+        if (msg.length >= 64 && msg.readUInt32BE(0) >>> 16 === 0x8000) finish(true);
+      });
+      s.on("error", () => undefined);
+      s.send(pkt, port, host, () => undefined);
     };
-    const tick = setInterval(send, 100);
+    const tick = setInterval(attempt, 250);
     const timer = setTimeout(() => finish(false), timeoutMs);
-    send();
+    attempt();
   });
 }
 
@@ -276,8 +290,11 @@ export class LiveSession {
       const u = new URL(s.ingestUrl);
       const ready = await srtListening(u.hostname.replace(/^\[|\]$/g, ""), Number(u.port), 15_000);
       if (!ready) {
+        const why = s.warnings.slice(-3).join("; ");
         await s.destroy();
-        throw new Error("SRT listener did not start (FFmpeg built without libsrt?)");
+        throw new Error(
+          `SRT listener did not start (FFmpeg built without libsrt?)${why ? `: ${why}` : ""}`,
+        );
       }
     }
     s.pollTimer = setInterval(() => s.schedulePoll(), opts.pollMs ?? 200);

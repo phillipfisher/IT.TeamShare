@@ -67,7 +67,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run lint
+      - name: Distro FFmpeg for the SRT ingest test (ffmpeg-static's Linux SRT listener never delivers data)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          echo "TEAMSHARE_SRT_FFMPEG=/usr/bin/ffmpeg" >> "$GITHUB_ENV"
       - run: pnpm run test
+        env:
+          TEAMSHARE_REQUIRE_SRT: "1"
       - run: pnpm run licenses:check
       - name: Package source, fixtures and player
         run: |

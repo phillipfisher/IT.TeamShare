@@ -18,6 +18,7 @@ import {
   haveFfmpeg,
   haveSrt,
   makeCreator,
+  srtFfmpeg,
   startPush,
   streamKey,
   testLadder,
@@ -243,7 +244,7 @@ describe.skipIf(!ok)("live ingest over SRT", () => {
     const key = streamKey();
     const session = await LiveSession.start({
       dir: dir("srt"),
-      tools,
+      tools: { ...tools, ffmpeg: srtFfmpeg as string },
       signer: c.live,
       creator: c.root.publicKey,
       stream,
@@ -254,7 +255,7 @@ describe.skipIf(!ok)("live ingest over SRT", () => {
       reconnectTimeoutMs: 2_000,
     });
     const q = new URLSearchParams({ mode: "caller", passphrase: key, pbkeylen: "32" });
-    const push = startPush(`${session.ingestUrl}?${q.toString()}`, 6);
+    const push = startPush(`${session.ingestUrl}?${q.toString()}`, 6, srtFfmpeg as string);
     try {
       await waitFor(() => session.status().segmentsLogged > 0, 20_000, "first SRT segment");
     } catch (err) {
