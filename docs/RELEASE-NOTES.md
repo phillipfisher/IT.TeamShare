@@ -1,33 +1,55 @@
-# TeamShare pre-release
+﻿# TeamShare pre-release
 
-Early development snapshot. **Not production ready.** There are no installers, and no desktop or server packages yet. The artifacts are the source archive and the protocol fixtures.
+Early development snapshot. **Not production ready** and not launch-ready. See
+`docs/phase8/PHASE8-REPORT.md` for the launch blockers.
 
-Included:
+## Artifacts
 
-- **Shared engine:** crypto primitives, canonical signed protocol objects, a trust/catalog engine, chunk storage, a protocol conformance harness and fixtures, and autonomous hash-verified repair.
-- **Native transport over HyperDHT:** discovery, authenticated exchange, network isolation and migration.
-- **Browser to Agent transport:**
-  - WS/WSS signaling and a native WebRTC Agent (`node-datachannel`);
-  - Agent identity proven to the browser by signing the DTLS fingerprints;
-  - a browser core that verifies every chunk (BLAKE2b and signed manifests with delegation and revocation) and decrypts private content (XChaCha20-Poly1305).
-- **Phase 3, VOD and files:**
-  - FFmpeg HLS ladder with target-size control;
-  - multi-file signed packages;
-  - an embeddable HLS.js player whose custom loader verifies every playlist and segment;
-  - an accessible player UI with a CSS contract;
-  - a resumable verified downloader.
-- **Phase 4 (library only):** replication scheduler with signed assignments, per-creator allocations and churn simulations.
-- **Phase 7 (library only):** verification primitives (service announcements, TURN credentials, storage challenges, receipts, confidence scoring, privacy-preserving analytics).
+- `teamshare-<version>-<platform>.zip|tar.gz`: Agent, relay and Publisher Server (with the
+  desktop CLI) bundles for linux-x64, linux-arm64, windows-x64 and macos-arm64.
+  - They require **Node.js 24**.
+  - **FFmpeg is not included.** Install it and set `TEAMSHARE_FFMPEG`/`TEAMSHARE_FFPROBE`, or put
+    it on `PATH`. On Linux, SRT ingest needs a distro ffmpeg build: ffmpeg-static's SRT listener
+    does not work there.
+- Container images (x64 and ARM64, non-root):
+  - `ghcr.io/phillipfisher/teamshare-agent:<version>`
+  - `ghcr.io/phillipfisher/teamshare-relay:<version>`
+  - `ghcr.io/phillipfisher/teamshare-publisher-server:<version>`
+- The source archive, protocol fixtures (`v1`), the embeddable player zip and `SHA256SUMS`.
+- Build provenance: `gh attestation verify <file> -R phillipfisher/IT.TeamShare`. Desktop
+  binaries are **not** code-signed, and there are no installers or auto-updates.
 
-Validation covers localhost and GitHub-hosted CI runners only, with real Chrome and Edge, real FFmpeg, real HyperDHT testnets and a local TURN fixture. Private playback uses a clearly labelled CMS key-release **test fixture**.
+## Included
 
-Not yet validated:
+- **Shared engine:** signed canonical protocol objects, delegation/revocation, a single-writer
+  catalog with tombstones and signed checkpoints, chunk storage, a conformance harness, and
+  autonomous hash-verified repair.
+- **Transports:** native transport over HyperDHT; browser to Agent over WebRTC with WS/WSS
+  signaling and TURN; per-chunk verification and decryption in the browser.
+- **VOD and files:** FFmpeg target-size HLS ladder, multi-file packages, private content (AEAD),
+  an embeddable HLS.js player and a resumable downloader.
+- **Agent daemon:** enrollment, per-creator allocations, schedules, repair, WebRTC serving, a
+  control dashboard, CLI and Docker.
+- **Publisher Server:** jobs, resumable uploads, catalog, signed assignments, and a dashboard with
+  CMS JWT cookie auth and CSRF. It replicates to Agents over the wire protocol and counts only
+  independently hash-verified replicas. The desktop CLI covers offline preparation,
+  desktop-first seeding and verified cleanup.
+- **Live:** RTMP/SRT ingest, an adaptive ladder, a signed live log, DVR quotas, reconnect,
+  archives, and private live.
+- **Community infrastructure:** a relay (bootstrap, signaling, TURN credentials, signed
+  announcements, storage challenges, receipts, privacy-preserving stats).
+- **Deployment:** a Docker Compose local demo and `docs/DEPLOYMENT.md`; the protocol reference is
+  in `docs/PROTOCOL.md`.
 
-- the public DHT;
-- real NAT traversal;
-- production TURN;
-- Firefox;
-- Safari/macOS;
-- the real CMS.
+Validation covers localhost and GitHub-hosted CI runners only, with real Chrome and Edge, real
+FFmpeg, real HyperDHT testnets, a local TURN fixture and a clearly labelled CMS key-release
+**test fixture**.
 
-See `docs/STATUS.md` and the per-phase reports in `docs/`.
+## Not yet validated
+
+- The public DHT.
+- Real NAT traversal.
+- Production TURN.
+- Firefox and Safari.
+- The real CMS.
+- Multi-host load and soak testing.
