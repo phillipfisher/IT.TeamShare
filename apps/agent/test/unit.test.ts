@@ -5,11 +5,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateKeyPair, randomBytes, toHex } from "@teamshare/crypto";
 import { encode } from "@teamshare/protocol";
 import {
+  WireError,
+  decodeMessage,
+  encodeMessage,
+  type WireMessage,
+} from "@teamshare/native-network";
+import {
   AgentDaemon,
   ConfigError,
   createLogger,
-  decodeMessage,
-  encodeMessage,
   isLoopbackHost,
   loadConfig,
   loadOrCreateIdentity,
@@ -20,9 +24,7 @@ import {
   silentLogger,
   startControlServer,
   tokenMatches,
-  WireError,
   TOKEN_FILE,
-  type WireMessage,
 } from "../src/index.js";
 import { parseArgs } from "../src/main.js";
 import { dataDirs, testConfig } from "./helpers.js";

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fromHex, generateKeyPair, toHex, type KeyPair } from "@teamshare/crypto";
 import type { Tools } from "@teamshare/media";
 import type { HyperDHT } from "@teamshare/native-network";
-import { decodeSigned, type Manifest } from "@teamshare/protocol";
+import { decodeSigned, objectId, type Manifest } from "@teamshare/protocol";
 import { ChunkStore } from "@teamshare/storage";
 import {
   DEFAULT_CLEANUP_POLICY,
@@ -175,44 +175,85 @@ export class DesktopPublisher {
     this.runner.start();
   }
 
-  /** chunk id -> publication for server-committed, not cleaned publications (the only ones seeded). */
-  private async committedManifests(): Promise<Map<string, string>> {
-    const idx = new Map<string, string>();
+  /** Server-committed, not cleaned publications (the only ones seeded): chunk and manifest maps. */
+  private async committedManifests(): Promise<{
+    chunks: Map<string, string>;
+    manifests: Map<string, Uint8Array>;
+  }> {
+    const chunks = new Map<string, string>();
+    const manifests = new Map<string, Uint8Array>();
     for (const j of this.queue.list()) {
       if (!j.state["committed"] || j.state["cleaned"] || !j.state.publication) continue;
       const bytes = await readJobManifest(join(this.dir, "work"), j.id).catch(() => null);
       if (!bytes) continue;
-      const m = decodeSigned<Manifest>(bytes, "manifest").body;
-      for (const c of m.chunks) idx.set(toHex(c), m.publication);
+      const signed = decodeSigned<Manifest>(bytes, "manifest");
+      manifests.set(toHex(objectId(signed)), bytes);
+      for (const c of signed.body.chunks) chunks.set(toHex(c), signed.body.publication);
     }
-    return idx;
+    return { chunks, manifests };
   }
 
-  /** Desktop-first seeding to Agents (preferred over the server while this desktop has bytes). */
+  /** The server's current signed assignment and trust objects (public endpoints). */
+  private async serverState(): Promise<{
+    assignment: Uint8Array;
+    delegations: Uint8Array[];
+    revocations: Uint8Array[];
+  } | null> {
+    try {
+      const base = this.o.serverUrl.replace(/\/$/, "");
+      const a = await fetch(`${base}/api/assignments`, { signal: AbortSignal.timeout(10_000) });
+      const t = await fetch(`${base}/api/trust`, { signal: AbortSignal.timeout(10_000) });
+      if (!a.ok || !t.ok) return null;
+      const trust = (await t.json()) as { delegations: string[]; revocations: string[] };
+      const b64 = (x: string) => new Uint8Array(Buffer.from(x, "base64"));
+      return {
+        assignment: new Uint8Array(await a.arrayBuffer()),
+        delegations: trust.delegations.map(b64),
+        revocations: trust.revocations.map(b64),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Desktop-first seeding to Agents over the Agent peer protocol (role "publisher"), preferred
+   * over the server while this desktop still has the bytes. The server's signed assignment and
+   * trust objects are relayed so Agents can start even before they reach the server.
+   */
   async startSeeding(
     dht: HyperDHT,
     keyPair: { publicKey: Uint8Array; secretKey: Uint8Array },
     membership: Membership = openMembership(),
+    opts: { refreshMs?: number } = {},
   ): Promise<Seeder> {
     let index = await this.committedManifests();
-    const refresh = setInterval(() => {
-      void this.committedManifests().then((i) => (index = i));
-    }, 2000);
-    refresh.unref();
-    this.seeder = await Seeder.start({
+    const seeder = await Seeder.start({
       dht,
       keyPair,
       creator: this.o.creator,
       store: this.store,
-      resolve: (id) => index.get(id),
+      resolve: (id) => index.chunks.get(id),
+      manifest: (h) => index.manifests.get(h),
       membership,
     });
-    const close = this.seeder.close.bind(this.seeder);
-    this.seeder.close = async () => {
-      clearInterval(refresh);
+    this.seeder = seeder;
+    const refresh = async (): Promise<void> => {
+      index = await this.committedManifests();
+      const st = await this.serverState();
+      if (!st) return;
+      seeder.setTrust(st.delegations, st.revocations);
+      seeder.setAssignment(st.assignment);
+    };
+    await refresh().catch(() => undefined);
+    const timer = setInterval(() => void refresh().catch(() => undefined), opts.refreshMs ?? 2000);
+    timer.unref();
+    const close = seeder.close.bind(seeder);
+    seeder.close = async () => {
+      clearInterval(timer);
       await close();
     };
-    return this.seeder;
+    return seeder;
   }
 
   /**

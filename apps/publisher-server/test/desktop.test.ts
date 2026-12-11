@@ -4,14 +4,12 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toHex } from "@teamshare/crypto";
-import { HyperDHT, connectChunkClient, createDht, serveChunks } from "@teamshare/native-network";
+import { HyperDHT, createDht } from "@teamshare/native-network";
 import { decodeSigned, type Manifest } from "@teamshare/protocol";
-import { ChunkStore } from "@teamshare/storage";
 import {
   DesktopPublisher,
   FileCredentialStore,
   profileDir,
-  signAgentClaim,
   type JobSpec,
 } from "@teamshare/publisher-core";
 import {
@@ -25,7 +23,15 @@ import {
   waitFor,
   type Testnet,
 } from "../../../packages/publisher-core/test/fixtures.js";
-import { cmsFixture, publisherClaims, startServer, testDir, type TestServer } from "./helpers.js";
+import { startAgent, testConfig } from "../../agent/test/helpers.js";
+import {
+  adminClaims,
+  cmsFixture,
+  publisherClaims,
+  startServer,
+  testDir,
+  type TestServer,
+} from "./helpers.js";
 
 /**
  * A pass-through HTTP proxy in front of the Publisher Server, so a server outage can be injected
@@ -209,58 +215,58 @@ describe.runIf(haveTools)(
         reasons: ["insufficient-replicas"],
       });
 
-      // ---- desktop-first seeding: an Agent fetches the chunks from the desktop over HyperDHT
+      // ---- desktop-first seeding: a real Agent replicates from the desktop over the peer protocol
       const desktopKeyPair = HyperDHT.keyPair();
-      const seeder = await desktop.startSeeding(dht(desktopKeyPair), desktopKeyPair);
+      const seeder = await desktop.startSeeding(dht(desktopKeyPair), desktopKeyPair, undefined, {
+        refreshMs: 500,
+      });
       const manifest = decodeSigned<Manifest>(
         new Uint8Array(await (await fetch(`${t.server.url}/api/manifests/${pub}`)).arrayBuffer()),
         "manifest",
       ).body;
-      const agentKeyPair = HyperDHT.keyPair();
-      const agentDht = dht(agentKeyPair);
-      const agentStore = await ChunkStore.open(join(dir, "agent-chunks"), 1 << 30);
-      closers.push(async () => agentStore.close());
       const creatorHex = toHex(creator.root.publicKey);
-      const client = await connectChunkClient(agentDht, desktopKeyPair.publicKey, 20_000);
-      for (const c of manifest.chunks) {
-        const bytes = await client.fetch(c);
-        expect(bytes).not.toBeNull();
-        await agentStore.put(creatorHex, pub, bytes as Uint8Array);
-      }
-      client.close();
-      expect(seeder.stats.requests).toBeGreaterThanOrEqual(manifest.chunks.length);
-
-      // The Agent serves its replica and claims it; the server verifies it over HyperDHT itself.
-      const served = await serveChunks(agentDht, agentKeyPair, {
-        get: (id) => agentStore.get(creatorHex, pub, id),
-      });
-      closers.push(() => served.close());
-      const claim = signAgentClaim(
-        {
-          agentKey: toHex(agentKeyPair.publicKey),
-          creator: creatorHex,
-          publications: [pub],
-          ts: now.t,
-        },
-        agentKeyPair.secretKey,
+      const agent = await startAgent(
+        testConfig(join(dir, "agent"), (testnet as Testnet).bootstrap),
       );
-      const post = (body: unknown) =>
-        fetch(`${t.server.url}/api/agents/inventory`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
+      closers.push(() => agent.stop());
+      const admin = await cms.token(adminClaims);
+      const block = (keys: string[]) =>
+        fetch(`${t.server.url}/api/policy`, {
+          method: "PUT",
+          headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+          body: JSON.stringify({ membership: { mode: "open", allow: [], block: keys } }),
         });
-      const r = await post(claim);
-      expect(r.status).toBe(202);
-      expect((await post(claim)).status).toBe(400); // replayed claim
-      expect((await post({ ...claim, ts: now.t + 1 })).status).toBe(400); // forged signature
-      const fresh = signAgentClaim(
-        { agentKey: claim.agentKey, creator: creatorHex, publications: [pub], ts: now.t + 2 },
-        agentKeyPair.secretKey,
+      // The server refuses this Agent for now, so every chunk must come from the desktop (which
+      // also relays the server's signed assignment and trust objects).
+      expect((await block([agent.id])).status).toBe(200);
+      await agent.ts.enroll({
+        invitation: {
+          v: 1,
+          creator: creatorHex,
+          name: "Creator A",
+          publisherKey: toHex(desktopKeyPair.publicKey),
+          delegations: creator.delegations.map(toHex),
+        },
+        storageBytes: "3 MiB",
+        consent: true,
+      });
+      await waitFor(
+        () =>
+          manifest.chunks.every((c) => agent.ts.store.has(creatorHex, pub, toHex(c))) &&
+          agent.ts.holdings.chunks(creatorHex, pub).size === manifest.chunks.length,
+        60_000,
+        "Agent replicated from the desktop",
       );
-      expect((await post(fresh)).status).toBe(429); // one claim per agent per 5 s
-      await t.server.flushVerifications();
-      expect((await t.server.publicationStatus(pub))?.verifiedReplicas).toBe(1);
+      expect(seeder.stats.requests).toBeGreaterThanOrEqual(manifest.chunks.length);
+      expect(seeder.stats.bytesServed).toBeGreaterThan(0);
+
+      // Once allowed, the Agent reports to the server, which verifies the replica over HyperDHT.
+      expect((await block([])).status).toBe(200);
+      await waitFor(
+        async () => ((await t.server.publicationStatus(pub))?.verifiedReplicas ?? 0) >= 1,
+        60_000,
+        "server verified the Agent replica",
+      );
 
       // ---- now cleanup is allowed: local encoded chunks go, the source file stays
       expect(await desktop.cleanup(job.id)).toEqual({ allowed: true, reasons: [] });

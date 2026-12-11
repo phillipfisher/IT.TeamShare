@@ -54,6 +54,7 @@ interface Persisted {
  */
 export class AssignmentIssuer {
   private dirty = true;
+  private chain: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly file: string,
@@ -127,11 +128,22 @@ export class AssignmentIssuer {
   }
 
   /** Current signed assignment, re-issued when the catalog or settings changed or it is aging. */
-  async current(): Promise<SignedAssignment> {
+  current(): Promise<SignedAssignment> {
+    // Serialized so concurrent callers never issue two assignments with the same sequence.
+    const p = this.chain.then(() => this.issue());
+    this.chain = p.catch(() => {
+      this.dirty = true;
+    });
+    return p;
+  }
+
+  private async issue(): Promise<SignedAssignment> {
     const now = this.clock();
     const aging = now - this.state.issuedAt > this.lifetimeSeconds / 2;
     if (!this.dirty && !aging && this.state.last)
       return decodeAssignment(new Uint8Array(Buffer.from(this.state.last, "base64")));
+    // Cleared before reading the catalog so a change during issuance triggers another one.
+    this.dirty = false;
     const policies = this.policies(now);
     const live = new Set(policies.map((p) => p.publication));
     const tombstones = this.catalog
@@ -156,7 +168,6 @@ export class AssignmentIssuer {
       issuedAt: now,
     };
     await this.persist();
-    this.dirty = false;
     return signed;
   }
 

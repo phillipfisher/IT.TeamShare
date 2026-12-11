@@ -1,7 +1,14 @@
 import { generateKeyPair, toHex, type KeyPair } from "@teamshare/crypto";
-import { announce, createDht, type NetworkConfig } from "@teamshare/native-network";
+import {
+  PeerLink,
+  announce,
+  createDht,
+  type NetworkConfig,
+  type PeerSocket,
+  type WireMessage,
+  type WireReport,
+} from "@teamshare/native-network";
 import { decodeSigned, objectId } from "@teamshare/protocol";
-import { PeerLink, type Socket, type WireMessage, type WireReport } from "./wire.js";
 
 export interface SeedOptions {
   network: NetworkConfig;
@@ -77,7 +84,7 @@ export async function startSeed(opts: SeedOptions): Promise<Seed> {
   };
 
   const server = dht.createServer();
-  server.on("connection", (socket: Socket) => {
+  server.on("connection", (socket: PeerSocket) => {
     socket.on("error", () => undefined);
     if (closed) return socket.destroy();
     stats.connections++;

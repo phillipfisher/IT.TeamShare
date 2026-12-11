@@ -14,7 +14,17 @@ import {
   type Signed,
 } from "@teamshare/protocol";
 import { ChunkStore } from "@teamshare/storage";
-import { announce, createDht, discover } from "@teamshare/native-network";
+import {
+  PeerLink,
+  announce,
+  createDht,
+  discover,
+  openSocket,
+  type HyperDHT,
+  type PeerSocket,
+  type WireMessage,
+  type WireReport,
+} from "@teamshare/native-network";
 import {
   AgentAllocations,
   AllocationError,
@@ -54,14 +64,6 @@ import {
   type ControlRoute,
   type ModuleContext,
 } from "../module.js";
-import {
-  PeerLink,
-  openSocket,
-  type Dht,
-  type Socket,
-  type WireMessage,
-  type WireReport,
-} from "../wire.js";
 import { loadState, saveState, type CreatorRecord, type ModuleState } from "./state.js";
 
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -199,7 +201,7 @@ export class TeamShareModule implements AgentModule {
   private lastPlan: Plan | null = null;
   private lastRoundAt = 0;
   private roundCount = 0;
-  private dht: Dht | null = null;
+  private dht: HyperDHT | null = null;
   private server: { close(): Promise<void> } | null = null;
   private webrtc = new Map<string, { agent: WebRtcAgent | null; error: string | null }>();
   private bucket: TokenBucket;
@@ -264,7 +266,7 @@ export class TeamShareModule implements AgentModule {
       const dht = createDht(ctx.network, ctx.identity);
       this.dht = dht;
       const server = dht.createServer({ firewall: (pk: Uint8Array) => this.firewall(toHex(pk)) });
-      server.on("connection", (socket: Socket) => this.attach(socket, "remote"));
+      server.on("connection", (socket: PeerSocket) => this.attach(socket, "remote"));
       await server.listen(ctx.identity);
       this.server = server;
     } catch (e) {
@@ -742,7 +744,7 @@ export class TeamShareModule implements AgentModule {
     }
   }
 
-  private attach(socket: Socket, initiator: "self" | "remote"): void {
+  private attach(socket: PeerSocket, initiator: "self" | "remote"): void {
     const key = toHex(socket.remotePublicKey);
     socket.on("error", () => undefined);
     if (this.stopping || this.isBanned(key) || key === this.agentId) {
@@ -801,7 +803,8 @@ export class TeamShareModule implements AgentModule {
       const signed = this.book.signed(c);
       if (signed) link.send({ t: "assignment", bytes: encodeAssignment(signed) });
     }
-    if (p.role === "agent") for (const w of this.wireReports()) link.send(w);
+    // Publishers receive reports too: they treat them only as candidates for their own checks.
+    for (const w of this.wireReports()) link.send(w);
     this.wants.clear();
     this.requestManifests();
     this.kick();
@@ -1012,7 +1015,7 @@ export class TeamShareModule implements AgentModule {
   private broadcastReports(): void {
     const msgs = this.wireReports();
     for (const p of this.peers.values())
-      if (p.role === "agent" && p.link && !p.link.closed) for (const m of msgs) p.link.send(m);
+      if (p.role && p.link && !p.link.closed) for (const m of msgs) p.link.send(m);
   }
 
   /** Peer claims as the scheduler sees them: only publications we verified recently count. */

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import { toHex, type KeyPair } from "@teamshare/crypto";
 import type { Tools } from "@teamshare/media";
-import type { HyperDHT } from "@teamshare/native-network";
+import type { HyperDHT, WireReport } from "@teamshare/native-network";
 import {
   TrustStore,
   decodeSigned,
@@ -16,6 +16,7 @@ import {
 } from "@teamshare/protocol";
 import { ChunkStore } from "@teamshare/storage";
 import {
+  AGENT_REPORT_SKEW_SECONDS,
   AssignmentIssuer,
   CatalogWriter,
   ConflictError,
@@ -107,8 +108,14 @@ export interface PublisherServerOptions {
   storageLowBytes?: number;
   retryDelaySeconds?: number;
   serverCopyRecheckSeconds?: number;
-  /** Chunks sampled per replica verification (undefined = all). */
+  /** Chunks sampled per replica verification (default 8: first, last and random others). */
   replicaSample?: number;
+  /** How long one verification counts (default 86400 s). */
+  replicaTtlSeconds?: number;
+  /** A reported replica is re-verified once its verification is older than this (default 3600 s). */
+  replicaRecheckSeconds?: number;
+  /** Minimum delay between verification attempts for one agent and publication (default 15 s). */
+  replicaRetryMs?: number;
   handoff?: HttpHandoffNotifier;
   clock?: Clock;
   host?: string;
@@ -162,6 +169,7 @@ export class PublisherServer {
   readonly uploads: UploadStore;
   readonly membership: Membership;
   seeder: Seeder | null = null;
+  private closing = false;
   private seederStart: Promise<void> | null = null;
   url = "";
 
@@ -173,6 +181,8 @@ export class PublisherServer {
   private serverCopies = new Map<string, ServerCopyReport>();
   private copyChecks = new Map<string, Promise<ServerCopyReport>>();
   private chunkToPub = new Map<string, string>();
+  private manifestToPub = new Map<string, string>();
+  private verifyAttempts = new Map<string, number>();
   private verifications: Promise<void> = Promise.resolve();
   private pendingVerifications = 0;
   private ticker: NodeJS.Timeout | null = null;
@@ -250,7 +260,10 @@ export class PublisherServer {
         if (this.o.handoff) void this.o.handoff.notify(handoffPayload(j));
       },
     });
-    this.catalog.onChange(() => this.rebuildIndex());
+    this.catalog.onChange(() => {
+      this.rebuildIndex();
+      void this.pushAssignment();
+    });
     this.rebuildIndex();
   }
 
@@ -281,6 +294,7 @@ export class PublisherServer {
       );
       const replicas = await ReplicaVerifier.open(join(o.dataDir, "replicas"), {
         clock,
+        ...(o.replicaTtlSeconds !== undefined ? { ttlSeconds: o.replicaTtlSeconds } : {}),
         ...(o.dhtKeyPair ? { exclude: [o.dhtKeyPair.publicKey] } : {}),
       });
       const uploads = new UploadStore(join(o.dataDir, "uploads"), o.maxUploadBytes);
@@ -315,10 +329,18 @@ export class PublisherServer {
         creator: this.o.creator,
         store: this.store,
         resolve: (id) => this.chunkToPub.get(id),
+        manifest: (h) => {
+          const pub = this.manifestToPub.get(h);
+          return pub ? this.catalog.manifestBytes(pub) : undefined;
+        },
         membership: this.membership,
+        trust: { delegations: this.o.delegations, revocations: this.o.revocations ?? [] },
+        onReport: (agent, report) => this.agentReport(agent, report),
       }).then(
-        (s) => {
+        async (s) => {
+          if (this.closing) return void (await s.close());
           this.seeder = s;
+          await this.pushAssignment();
         },
         (e: unknown) => this.log(`agent seeding unavailable: ${(e as Error).message}`),
       );
@@ -341,6 +363,7 @@ export class PublisherServer {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
     if (this.ticker) clearInterval(this.ticker);
     await new Promise<void>((r) => {
       if (!this.http) return r();
@@ -361,11 +384,14 @@ export class PublisherServer {
 
   private rebuildIndex(): void {
     const m = new Map<string, string>();
+    const man = new Map<string, string>();
     for (const r of this.catalog.records()) {
       if (r.status !== "active") continue;
+      man.set(r.manifestHash, r.publication);
       for (const c of this.catalog.chunkIds(r.publication)) m.set(c, r.publication);
     }
     this.chunkToPub = m;
+    this.manifestToPub = man;
   }
 
   private async removeUploadOf(j: Job): Promise<void> {
@@ -413,6 +439,7 @@ export class PublisherServer {
 
   /** Latches releases: schedule reached, or readiness achieved for "ready" publications. */
   async tick(): Promise<void> {
+    await this.pushAssignment();
     const now = this.clock();
     for (const r of this.catalog.records()) {
       if (r.status !== "active" || r.releasedAt !== null) continue;
@@ -429,6 +456,72 @@ export class PublisherServer {
         if (ready) this.catalog.markReleased(r.publication, now);
       }
     }
+  }
+
+  /** Pushes the current signed assignment to connected Agents (re-issued when it changed). */
+  private async pushAssignment(): Promise<void> {
+    const s = this.seeder;
+    if (!s || this.closing) return;
+    try {
+      s.setAssignment(await this.assignments.currentBytes());
+    } catch (e) {
+      this.log(`assignment push failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * An Agent's wire report (identity = its Noise key). Fresh full-replica claims of active
+   * publications become verification candidates; withdrawn or releasing claims stop counting at
+   * once. A report never raises a count by itself.
+   */
+  private agentReport(agent: string, r: WireReport): void {
+    if (!memberAllowed(this.membership, agent)) return;
+    if (Math.abs(this.clock() - r.reportedAt) > AGENT_REPORT_SKEW_SECONDS) return;
+    const releasing = new Set(r.releasing);
+    const held = new Set<string>();
+    for (const h of r.holdings) {
+      if (releasing.has(h.publication)) continue;
+      const rec = this.catalog.record(h.publication);
+      if (rec?.status !== "active") continue;
+      if (h.chunks !== "all") {
+        const n = new Set(h.chunks.filter((i) => i < rec.chunkCount)).size;
+        if (n < rec.chunkCount) continue;
+      }
+      held.add(h.publication);
+    }
+    for (const pub of this.replicas.publicationsOf(agent))
+      if (!held.has(pub)) this.replicas.forget(agent, pub);
+    for (const pub of held) this.queueVerification(agent, pub, false);
+  }
+
+  /** Queues an independent wire-protocol verification of `agent`'s copy of `publication`. */
+  private queueVerification(agent: string, publication: string, force: boolean): boolean {
+    const source = this.seeder;
+    const rec = this.catalog.record(publication);
+    const man = rec?.status === "active" ? this.catalog.manifest(publication) : undefined;
+    if (!source || !man || this.pendingVerifications >= 1000) return false;
+    const key = `${agent}\n${publication}`;
+    const recheck = this.o.replicaRecheckSeconds ?? 3600;
+    if (!force && this.replicas.verifiedWithin(agent, publication, recheck)) return false;
+    const last = this.verifyAttempts.get(key) ?? 0;
+    if (Date.now() - last < (this.o.replicaRetryMs ?? 15_000)) return false;
+    this.verifyAttempts.set(key, Date.now());
+    if (this.verifyAttempts.size > 100_000) this.verifyAttempts.clear();
+    this.pendingVerifications++;
+    this.verifications = this.verifications
+      .then(async () => {
+        if (this.closing || !memberAllowed(this.membership, agent)) return;
+        if (this.catalog.record(publication)?.status !== "active") return;
+        const ok = await this.replicas.verify(source, agent, man, {
+          sample: this.o.replicaSample ?? 8,
+        });
+        this.log(`replica ${ok ? "verified" : "not verified"}: ${publication} @ ${agent}`);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.pendingVerifications--;
+      });
+    return true;
   }
 
   /** Resolves when queued Agent replica verifications have finished (tests, CLI). */
@@ -744,29 +837,11 @@ export class PublisherServer {
       throw new HttpStatusError(403, "agent not allowed");
     this.replicas.acceptClaimTimestamp(claim.agentKey, claim.ts);
     if (!this.agentLimiter.take(claim.agentKey)) throw new HttpStatusError(429, "rate limited");
-    const dht = this.o.dht;
-    if (!dht) throw new HttpStatusError(503, "replica verification unavailable (no DHT)");
+    if (!this.seeder) throw new HttpStatusError(503, "replica verification unavailable (no DHT)");
+    // Same path as wire reports: a claim is only a candidate for the server's own verification.
     let queued = 0;
-    for (const pub of claim.publications.slice(0, 64)) {
-      const rec = this.catalog.record(pub);
-      const man = rec?.status === "active" ? this.catalog.manifest(pub) : undefined;
-      if (!man || this.pendingVerifications >= 1000) continue;
-      queued++;
-      this.pendingVerifications++;
-      this.verifications = this.verifications
-        .then(() =>
-          this.replicas.verify(dht, claim.agentKey, man, {
-            ...(this.o.replicaSample !== undefined ? { sample: this.o.replicaSample } : {}),
-          }),
-        )
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          this.pendingVerifications--;
-        });
-    }
+    for (const pub of claim.publications.slice(0, 64))
+      if (this.queueVerification(claim.agentKey, pub, true)) queued++;
     sendJson(res, 202, { queued });
   }
 
@@ -857,14 +932,19 @@ export class PublisherServer {
     replication?: ReplicationSettings;
     membership?: MembershipJson;
   }): Promise<unknown> {
-    if (b.replication !== undefined)
+    if (b.replication !== undefined) {
       await this.assignments.setSettings(checkReplicationSettings(b.replication));
+      await this.pushAssignment();
+    }
     if (b.membership !== undefined) {
       const mm = checkMembership(b.membership);
       this.membership.mode = mm.mode;
       this.membership.allow = new Set(mm.allow);
       this.membership.block = new Set(mm.block);
       await atomicWriteFile(join(this.o.dataDir, "membership.json"), JSON.stringify(mm));
+      this.seeder?.enforceMembership();
+      for (const a of this.replicas.agents())
+        if (!memberAllowed(this.membership, a)) this.replicas.forgetAgent(a);
     }
     return this.policy();
   }
@@ -909,7 +989,7 @@ export class PublisherServer {
       dhtKey: this.o.dhtKeyPair ? toHex(this.o.dhtKeyPair.publicKey) : null,
       storage: { usedBytes: used, quotaBytes: this.o.quotaBytes, diskFreeBytes: diskFree },
       jobs,
-      seeding: this.seeder ? { ...this.seeder.stats } : null,
+      seeding: this.seeder ? { ...this.seeder.stats, links: this.seeder.linkCount } : null,
       agents: this.replicas.agents().length,
       catalogSeq: this.catalog.head.seq,
       settings,
