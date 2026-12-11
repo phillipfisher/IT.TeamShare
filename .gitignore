@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 coverage/
 .data/
+dist-embed/
+dist-release/

@@ -27,6 +27,8 @@ jobs:
           mkdir dist-release
           git archive --format=tar.gz -o "dist-release/teamshare-${GITHUB_REF_NAME}-source.tar.gz" HEAD
           cp packages/conformance/fixtures/v1.json dist-release/teamshare-protocol-fixtures-v1.json
+          node scripts/build-embed.mjs dist-embed
+          (cd dist-embed && zip -q ../dist-release/teamshare-player-${GITHUB_REF_NAME}.zip teamshare-player.js teamshare-player.js.map teamshare-player.css THIRD-PARTY-NOTICES.txt)
           (cd dist-release && sha256sum * > SHA256SUMS)
       - name: Create GitHub release
         env:
