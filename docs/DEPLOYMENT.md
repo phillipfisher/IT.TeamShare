@@ -22,6 +22,7 @@ Component references: [Publisher Server](phase5/PUBLISHER.md), [Agent](phase4/AG
 | ------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init`             | publisher-server                    | One-shot. Generates the demo creator root key, the server delegation (via the real `main.js delegate` CLI), KEK, CSRF secret, relay secrets and the **TEST FIXTURE** CMS key pair into volumes. |
 | `relay`            | relay                               | Isolated HyperDHT bootstrap (`172.30.0.10:49737/udp`), WS signaling (`:8443`), embedded **development** TURN, HTTP API (`:8080`, published on host `127.0.0.1:8081`).                       |
+| `dht-nodes`        | agent                               | **Demo only.** Five persistent HyperDHT nodes. HyperDHT needs at least 3 distinct DHT nodes to classify its NAT/firewall; with only the single bootstrap node, connections fall back to unreliable holepunching (observed in CI). Real networks have many nodes. |
 | `publisher-server` | publisher-server                    | Authoritative catalog, job API and dashboard on `http://localhost:8080/dashboard/`. Seeds its chunks on the isolated DHT.                                                                     |
 | `bridge`           | agent                               | **Demo adapter** (`deploy/compose/scripts/bridge.mjs`); see the known gap below.                                                                                                              |
 | `agent1..3`        | agent                               | Three independent volunteer Agents, each with its own named volume (`agentN-data`) and a different region hint.                                                                              |
@@ -137,7 +138,7 @@ Use `relay.example.json` as the template. Full reference: [RELAY.md](phase7/RELA
 
 - **DHT bootstrap:** `dht.mode: "isolated"` with `host: "0.0.0.0"`, `port: 49737`. This needs
   **UDP 49737** reachable from the internet. `publicHost` must be the public IP for
-  `HyperDHT.bootstrapper`. Other relays can chain to it via `dht.bootstrap`.
+  `HyperDHT.bootstrapper`. Other relays can chain to it via `dht.bootstrap`. An isolated network\n  needs several persistent DHT nodes, for example several relays. With a single node, HyperDHT\n  cannot classify NAT types and connections are unreliable; see the demo's `dht-nodes`.
 - **Signaling:** terminate TLS either in a reverse proxy or with `signaling.tls`. Advertise the
   `wss://` URL via `signaling.publicUrl`. Announcements require wss/https, and browsers on https
   pages require `wss://`.
@@ -279,7 +280,7 @@ rollback by sequence number, so restore only the latest copy.
 | Symptom                                                    | Check                                                                                                                                                                                                                   |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init` fails                                               | `docker compose logs init`. Named volumes must be writable by uid 1000; this is why the demo mounts them at image paths owned by `node`.                                                                              |
-| relay logs `DHT publish ... Too few nodes responded`       | Expected with a single isolated bootstrap node. Announcements need more DHT nodes; replication does not.                                                                                                        |
+| relay logs `DHT publish ... Too few nodes responded`       | Logged at relay start before other DHT nodes join. A private network needs several persistent DHT nodes (at least 3 besides the bootstrap), or peers cannot classify their NAT and connections stall; the demo runs `dht-nodes` for this. |
 | Agents never get chunks                                    | `node dist/main.js status`: is the invitation's `publisherKey` peer `connected`? Check that `TEAMSHARE_BOOTSTRAP` and the network name match the relay. In the demo, check `docker compose logs bridge`.             |
 | An Agent lists the Publisher Server's seeding key as a peer with `connected: false` | Expected; see the integration gap.                                                                                                                                                         |
 | `verifiedReplicas` is 0                                    | Expected with real Agents; see the integration gap.                                                                                                                                                                    |

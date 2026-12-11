@@ -8,6 +8,7 @@
 #                   relay secrets and the TEST FIXTURE CMS key pair into named volumes
 #   relay           isolated HyperDHT bootstrap + WS signaling + embedded dev TURN credentials
 #   publisher-server  authoritative catalog, job API, dashboard (http://localhost:8080/dashboard/)
+#   dht-nodes       DEMO ONLY: 5 persistent DHT nodes (HyperDHT NAT detection needs >= 3)
 #   bridge          DEMO ADAPTER: hands Publisher Server content to Agents (see scripts/bridge.mjs)
 #   agent1..3       independent volunteer Agents, each with its own volume
 #   cms-fixture     TEST FIXTURE (profile "tools"), mints CMS-shaped JWTs. NOT THE REAL CMS.

@@ -73,6 +73,5 @@ jobs:
       - name: Run compose smoke test
         run: bash deploy/compose/smoke.sh
         env:
-          AGENT_LOG_LEVEL: debug
           LOG_TAIL: "1500"
           REPL_TIMEOUT: "240"
