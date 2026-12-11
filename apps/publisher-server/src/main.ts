@@ -11,9 +11,9 @@ import {
   type Revocation,
   type Role,
 } from "@teamshare/protocol";
-import { HttpHandoffNotifier } from "@teamshare/publisher-core";
+import { ConflictError, HttpHandoffNotifier } from "@teamshare/publisher-core";
 import { CmsJwtAuthenticator } from "./auth.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, readTrustFiles } from "./config.js";
 import { PublisherServer } from "./server.js";
 
 const USAGE = `teamshare-publisher-server <command>
@@ -69,6 +69,17 @@ async function serve(): Promise<void> {
     signer: c.signer,
     delegations: c.delegations,
     revocations: c.revocations,
+    ...(c.trustFiles.delegations || c.trustFiles.revocations
+      ? {
+          reloadTrust: async () => {
+            try {
+              return readTrustFiles(c.trustFiles);
+            } catch (e) {
+              throw new ConflictError(`cannot read trust files: ${(e as Error).message}`);
+            }
+          },
+        }
+      : {}),
     authenticator,
     publicOrigin: c.publicOrigin,
     allowedOrigins: c.allowedOrigins,

@@ -144,6 +144,8 @@ HMAC bound to the user. Bearer requests skip CSRF, but a foreign `Origin` is sti
 | GET `/healthz`                                   | none                   | liveness                                                                                |
 | GET `/dashboard/` (+ `.js`, `.css`)              | none (data needs auth) | static dashboard                                                                        |
 | GET `/api/trust`                                 | none, CORS `*`         | creator root, delegations, revocations (base64 signed objects)                          |
+| POST `/api/trust`                                | admin + mutation       | add `{delegations?, revocations?}` (base64 root-signed objects); see "Live trust" below |
+| POST `/api/trust/reload`                         | admin + mutation       | re-read `TEAMSHARE_DELEGATIONS_FILE`/`_REVOCATIONS_FILE`; 409 when neither is set       |
 | GET `/api/catalog?since=N`                       | none, CORS `*`         | signed catalog entries `{seq, entry(b64)}` (≤1000), head                                |
 | GET `/api/catalog/checkpoint`                   | none, CORS `*`         | signed `catalog-checkpoint` (CBOR) for replica bootstrap; see `docs/PROTOCOL.md` ?5         |
 | GET `/api/publications`, `/api/publications/:id` | none, CORS `*`         | public (pre-release) metadata incl. `released`                                          |
@@ -165,6 +167,32 @@ HMAC bound to the user. Bearer requests skip CSRF, but a foreign `Origin` is sti
 | GET `/api/packages/:id`                          | publish                | missing chunk list                                                                      |
 | PUT `/api/packages/:id/chunks/:i`                | publish + mutation     | idempotent, hash-verified chunk                                                         |
 | POST `/api/packages/:id/commit`                  | publish + mutation     | verify complete copy, write catalog entry                                               |
+
+### Live trust
+
+Delegations and revocations change without a restart. `POST /api/trust` takes
+`{"delegations": [b64...], "revocations": [b64...]}` with root-signed objects as printed by
+`teamshare-publisher-server delegate|revoke`, and returns `{added: {delegations, revocations},
+root, delegations, revocations}`.
+
+- **Verification.** Every object must be the canonical encoding of a `delegation`/`revocation`
+  signed by the creator root for this creator. The batch is dry-run on a scratch `TrustStore`
+  replaying the current state, so it is all or nothing: a forged, unsigned, foreign or
+  non-canonical object, a stale epoch or a delegation of a revoked key gets 400 and changes
+  nothing. Known objects are ignored (idempotent). Each list holds at most 256 objects, the
+  Agent's limit.
+- **Durability.** New objects are written to `dataDir/trust.json` (temp file, fsync, rename)
+  before they take effect. At start the server loads the configured objects (invalid ones fail
+  start-up, as before) plus `trust.json` (invalid entries are logged and skipped); delegations
+  are applied in epoch order, then revocations.
+- **Effect.** The objects are applied to the `TrustStore` shared by the catalog writer, the
+  package receiver and the pipeline, so a revoked key's next `begin`, chunk `PUT` or `commit` is
+  refused with 400 at once, and new delegates can publish at once. The full lists are then
+  pushed as a wire `trust` message to every connected Agent (and to every Agent on connect).
+- **Files.** When `TEAMSHARE_DELEGATIONS_FILE` or `TEAMSHARE_REVOCATIONS_FILE` is set,
+  `POST /api/trust/reload` re-reads them through the same path. There is no file watcher or
+  signal handler: SIGHUP does not exist on Windows. Removing an object from a file does not
+  remove it; use a revocation.
 
 ### Job creation body
 
@@ -311,6 +339,10 @@ secrets).
 | `TEAMSHARE_REVOCATIONS`     |          | base64 signed revocations, comma-separated               |
 | `TEAMSHARE_KEK`             |          | 32-byte hex KEK for private publication keys at rest     |
 
+With `TEAMSHARE_DELEGATIONS_FILE` / `TEAMSHARE_REVOCATIONS_FILE` (objects separated by commas
+or whitespace), `POST /api/trust/reload` re-reads the files at runtime; objects added at runtime
+are kept in `dataDir/trust.json`.
+
 **CMS authentication**
 
 | Variable                        | Meaning                    |
@@ -431,6 +463,7 @@ Result: **6 files, 32 tests passed**, in about 9 s wall time.
 | `apps/publisher-server/test/publish.test.ts` (3)    | upload interrupted mid-PUT resumes from the persisted offset (wrong offset → 409); private scheduled VOD via the job API; idempotent retry; signed handoff callback; server-copy complete; dashboard warnings; admin sliders change the signed assignments; pre-release metadata public; key 403 `not-released` before `publishAt` (also for admins), 200 after, decrypts the stored chunk; 401/403 for unauthenticated, under-entitled, bad Origin; tombstone (catalog op, manifest/key 404, assignment tombstone, 409 on repeat)  |
 | `apps/publisher-server/test/desktop.test.ts` (1) | desktop prepares offline ? `waiting`; server outage injected after 3 chunk PUTs **and the server process restarted**; only `total-3` chunks are re-sent; desktop catalog record; cleanup refused (`insufficient-replicas`); a **real Agent** (blocked at the server) replicates all chunks **from the desktop** over the Agent peer protocol on a real HyperDHT testnet; after unblocking, the server verifies the replica over HyperDHT; cleanup is then allowed, local chunks are deleted and the source remains |
 | `apps/publisher-server/test/replication.test.ts` (4) | real Publisher Server + 3 real Agents on a HyperDHT testnet: Agents replicate from the server on their own and `verifiedReplicas >= 2` via the API and dashboard; a forged report (wrong bytes) and a stale report never count, an honest fresh one does; HTTP claims: forged signature/replay ? 400, unreachable Agent never counted; a blocked member is ignored and disconnected; a tombstoned publication's chunks and manifest are not served |
+| `apps/publisher-server/test/trust.test.ts` (5) | live trust on the real server + a real Agent on a HyperDHT testnet: `POST /api/trust` 401 unauthenticated, 403 for publishers, foreign Origin and cookie without CSRF; self-signed, foreign-creator, wrong-signer, tampered, garbage, wrong-type and mixed batches → 400 and nothing changes; a live delegation lets the new desktop key publish (begin/PUT/commit) and reaches the Agent; a live revocation refuses the in-flight commit and new packages at once, blocks re-delegation, reaches the connected Agent; delegations/revocations persist across a restart; `POST /api/trust/reload` re-reads a delegations file (409 when none is configured) |
 
 Static checks for these dirs are clean: `tsc -b`, `tsc -p tsconfig.tests.json`, `eslint` and
 `prettier`.
@@ -459,8 +492,10 @@ up immediately, while seeding starts in the background.
   need memory proportional to their encoded size. `packageLargeFile` streams.
 - **Replica verification.** Verification samples 8 random chunks per check (`replicaSample`);
   an Agent could pass by holding only most chunks until the next re-check.
-- **Trust changes.** Delegations and revocations come from the server's configuration and are
-  pushed to Agents on connect; changing them needs a server restart.
+- **Trust changes.** Trust only grows: a delegation can be ended only by a revocation (or its
+  expiry), not by deleting it from the configuration. Revoking the server's own key stops its
+  catalog writes until a new server key is configured and the server restarted. Agents that are
+  offline learn a revocation only when they reconnect.
 - **Agent claims.** Claims are not yet tied to the Phase 7 storage-challenge and receipt
   system.
 

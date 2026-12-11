@@ -6,14 +6,7 @@ import type { AddressInfo } from "node:net";
 import { toHex, type KeyPair } from "@teamshare/crypto";
 import type { Tools } from "@teamshare/media";
 import type { HyperDHT, WireReport } from "@teamshare/native-network";
-import {
-  TrustStore,
-  decodeSigned,
-  type Delegation,
-  type Revocation,
-  MAX_CHUNK_SIZE,
-  encodeSigned,
-} from "@teamshare/protocol";
+import { MAX_CHUNK_SIZE, encodeSigned } from "@teamshare/protocol";
 import { ChunkStore } from "@teamshare/storage";
 import {
   AGENT_REPORT_SKEW_SECONDS,
@@ -74,6 +67,7 @@ import {
   sendBytes,
   sendJson,
 } from "./http.js";
+import { TrustManager, parseTrustBody, type TrustLists } from "./trust.js";
 import { UploadStore } from "./uploads.js";
 
 type DhtKeyPair = { publicKey: Uint8Array; secretKey: Uint8Array };
@@ -87,6 +81,11 @@ export interface PublisherServerOptions {
   /** Encoded signed delegations / revocations issued by the creator root. */
   delegations: Uint8Array[];
   revocations?: Uint8Array[];
+  /**
+   * Re-reads operator-managed trust sources (e.g. `TEAMSHARE_DELEGATIONS_FILE`) for
+   * `POST /api/trust/reload`. Runtime additions are persisted in `dataDir/trust.json`.
+   */
+  reloadTrust?: () => Promise<TrustLists>;
   authenticator: Authenticator;
   /** The origin the dashboard is served from, e.g. https://publisher.example.org. */
   publicOrigin: string;
@@ -168,6 +167,7 @@ export class PublisherServer {
   readonly replicas: ReplicaVerifier;
   readonly uploads: UploadStore;
   readonly membership: Membership;
+  readonly trust: TrustManager;
   seeder: Seeder | null = null;
   private closing = false;
   private seederStart: Promise<void> | null = null;
@@ -204,6 +204,7 @@ export class PublisherServer {
       replicas: ReplicaVerifier;
       uploads: UploadStore;
       membership: Membership;
+      trust: TrustManager;
     },
   ) {
     this.catalog = parts.catalog;
@@ -215,6 +216,7 @@ export class PublisherServer {
     this.replicas = parts.replicas;
     this.uploads = parts.uploads;
     this.membership = parts.membership;
+    this.trust = parts.trust;
     this.clock = o.clock ?? nowSec;
     this.log = o.log ?? (() => undefined);
     this.csrf = new Csrf(o.csrfSecret);
@@ -269,12 +271,20 @@ export class PublisherServer {
 
   static async start(o: PublisherServerOptions): Promise<PublisherServer> {
     const clock = o.clock ?? nowSec;
-    const trust = new TrustStore(o.creator, clock);
-    for (const d of o.delegations) trust.addDelegation(decodeSigned<Delegation>(d, "delegation"));
-    for (const r of o.revocations ?? [])
-      trust.addRevocation(decodeSigned<Revocation>(r, "revocation"));
     await mkdir(o.dataDir, { recursive: true });
-    const catalog = await CatalogWriter.open(join(o.dataDir, "catalog"), trust, o.signer, clock);
+    const trust = await TrustManager.open(
+      o.creator,
+      { delegations: o.delegations, revocations: o.revocations ?? [] },
+      join(o.dataDir, "trust.json"),
+      clock,
+      o.log,
+    );
+    const catalog = await CatalogWriter.open(
+      join(o.dataDir, "catalog"),
+      trust.store,
+      o.signer,
+      clock,
+    );
     try {
       const store = await ChunkStore.open(join(o.dataDir, "chunks"), o.quotaBytes);
       const keys = await KeyStore.open(join(o.dataDir, "keys"), o.kek);
@@ -310,6 +320,7 @@ export class PublisherServer {
         replicas,
         uploads,
         membership,
+        trust,
       });
       await s.listen();
       return s;
@@ -334,12 +345,13 @@ export class PublisherServer {
           return pub ? this.catalog.manifestBytes(pub) : undefined;
         },
         membership: this.membership,
-        trust: { delegations: this.o.delegations, revocations: this.o.revocations ?? [] },
+        trust: { delegations: this.trust.delegations, revocations: this.trust.revocations },
         onReport: (agent, report) => this.agentReport(agent, report),
       }).then(
         async (s) => {
           if (this.closing) return void (await s.close());
           this.seeder = s;
+          s.setTrust(this.trust.delegations, this.trust.revocations);
           await this.pushAssignment();
         },
         (e: unknown) => this.log(`agent seeding unavailable: ${(e as Error).message}`),
@@ -604,9 +616,18 @@ export class PublisherServer {
       this.publicCors(res);
       return sendJson(res, 200, {
         root: toHex(this.o.creator),
-        delegations: this.o.delegations.map(toB64),
-        revocations: (this.o.revocations ?? []).map(toB64),
+        delegations: this.trust.delegations.map(toB64),
+        revocations: this.trust.revocations.map(toB64),
       });
+    }
+    if (method === "POST" && path === "/api/trust") {
+      const p = await this.mutator(req, "admin");
+      return sendJson(res, 200, await this.updateTrust(parseTrustBody(await readJson(req)), p));
+    }
+    if (method === "POST" && path === "/api/trust/reload") {
+      const p = await this.mutator(req, "admin");
+      if (!this.o.reloadTrust) throw new ConflictError("no trust files configured");
+      return sendJson(res, 200, await this.updateTrust(await this.o.reloadTrust(), p));
     }
     if (method === "GET" && path === "/api/catalog") {
       this.publicCors(res);
@@ -843,6 +864,26 @@ export class PublisherServer {
     for (const pub of claim.publications.slice(0, 64))
       if (this.queueVerification(claim.agentKey, pub, true)) queued++;
     sendJson(res, 202, { queued });
+  }
+
+  /**
+   * Verifies and persists root-signed delegations/revocations, applies them to the catalog
+   * writer's trust at once and pushes the full trust lists to connected Agents.
+   */
+  private async updateTrust(lists: TrustLists, p: Principal): Promise<unknown> {
+    const added = await this.trust.add(lists);
+    if (added.delegations || added.revocations) {
+      this.seeder?.setTrust(this.trust.delegations, this.trust.revocations);
+      this.log(
+        `trust updated by ${p.id}: +${added.delegations} delegations, +${added.revocations} revocations`,
+      );
+    }
+    return {
+      added,
+      root: toHex(this.o.creator),
+      delegations: this.trust.delegations.map(toB64),
+      revocations: this.trust.revocations.map(toB64),
+    };
   }
 
   private async tombstone(publication: string): Promise<unknown> {

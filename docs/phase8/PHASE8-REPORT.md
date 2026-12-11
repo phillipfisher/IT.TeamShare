@@ -77,8 +77,7 @@ These numbers come from the phase reports. They are not capacity guarantees.
 8. Memory: `packageHls` holds whole packages in memory, so large-file memory bounds are unmet for
    packaging.
 9. Spec §10 operating thresholds are still engineering proposals.
-10. Changing delegations or revocations requires a Publisher Server restart. Sampled replica
-    verification can pass a mostly complete Agent until its next recheck.
+10. Sampled replica verification can pass a mostly complete Agent until its next recheck.
 
 ## Security implications
 

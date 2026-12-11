@@ -36,6 +36,8 @@ export interface ServerConfig {
   signer: KeyPair;
   delegations: Uint8Array[];
   revocations: Uint8Array[];
+  /** `TEAMSHARE_DELEGATIONS_FILE` / `TEAMSHARE_REVOCATIONS_FILE`, re-read by POST /api/trust/reload. */
+  trustFiles: { delegations?: string; revocations?: string };
   cmsJwk: JWK;
   jwtAudience?: string;
   jwtMaxAgeSeconds?: number;
@@ -55,6 +57,19 @@ export interface ServerConfig {
   handoffSecret?: Uint8Array;
 }
 
+/** Base64 signed objects separated by commas or whitespace. */
+export const parseB64List = (v: string | undefined): Uint8Array[] =>
+  list(v).map((s) => new Uint8Array(Buffer.from(s, "base64")));
+
+/** Re-reads the configured trust files (missing entries yield empty lists). */
+export function readTrustFiles(files: ServerConfig["trustFiles"]): {
+  delegations: Uint8Array[];
+  revocations: Uint8Array[];
+} {
+  const read = (f?: string) => (f ? parseB64List(readFileSync(f, "utf8")) : []);
+  return { delegations: read(files.delegations), revocations: read(files.revocations) };
+}
+
 /** All configuration comes from the environment; secrets may be given as `*_FILE`. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const num = (name: string, dflt: number): number => {
@@ -65,8 +80,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       throw new Error(`${name} must be a non-negative integer`);
     return n;
   };
-  const b64list = (name: string): Uint8Array[] =>
-    list(envOrFile(env, name)).map((s) => new Uint8Array(Buffer.from(s, "base64")));
+  const b64list = (name: string): Uint8Array[] => parseB64List(envOrFile(env, name));
+  const delegationsFile = env["TEAMSHARE_DELEGATIONS_FILE"];
+  const revocationsFile = env["TEAMSHARE_REVOCATIONS_FILE"];
   const audience = envOrFile(env, "TEAMSHARE_JWT_AUDIENCE");
   const maxAge = num("TEAMSHARE_JWT_MAX_AGE_SECONDS", 0);
   const kek = envOrFile(env, "TEAMSHARE_KEK");
@@ -88,6 +104,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ),
     delegations: b64list("TEAMSHARE_DELEGATIONS"),
     revocations: b64list("TEAMSHARE_REVOCATIONS"),
+    trustFiles: {
+      ...(delegationsFile ? { delegations: delegationsFile } : {}),
+      ...(revocationsFile ? { revocations: revocationsFile } : {}),
+    },
     cmsJwk: JSON.parse(required(env, "TEAMSHARE_CMS_JWK")) as JWK,
     ...(audience ? { jwtAudience: audience } : {}),
     ...(maxAge > 0 ? { jwtMaxAgeSeconds: maxAge } : {}),
