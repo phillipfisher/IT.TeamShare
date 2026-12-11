@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { resolve as resolvePath } from "node:path";
 
 export interface Tools {
   ffmpeg: string;
@@ -63,7 +64,19 @@ export async function toolsAvailable(tools: Tools = defaultTools()): Promise<boo
   }
 }
 
+/** Inputs may only be read through the local file protocol: no network, pipes or devices. */
+export const INPUT_PROTOCOL_WHITELIST = "file";
+
+/**
+ * Demuxers that follow references to other files or URLs (playlists, concat lists, SDP, ...).
+ * They could pull arbitrary local files into a publication, so such inputs are refused.
+ */
+const REFERENCE_DEMUXERS =
+  /^(hls|applehttp|concat|ffconcat|sdp|rtp|rtsp|tee|dash|smil|image2|mpl2|mpjpeg|avisynth|vapoursynth)$/;
+
 export interface ProbeResult {
+  /** FFmpeg demuxer names reported by ffprobe (comma-separated aliases split). */
+  formats?: string[];
   durationSec: number;
   video: { width: number; height: number; fps: number; codec: string } | null;
   audio: { codec: string; channels: number } | null;
@@ -84,11 +97,13 @@ export async function probe(input: string, tools: Tools = defaultTools()): Promi
     "json",
     "-show_format",
     "-show_streams",
-    input,
+    "-protocol_whitelist",
+    INPUT_PROTOCOL_WHITELIST,
+    resolvePath(input),
   ]);
   if (r.code !== 0) throw new Error(`ffprobe failed: ${r.stderr.trim().slice(-500)}`);
   const j = JSON.parse(r.stdout) as {
-    format?: { duration?: string };
+    format?: { duration?: string; format_name?: string };
     streams?: {
       codec_type?: string;
       codec_name?: string;
@@ -100,12 +115,16 @@ export async function probe(input: string, tools: Tools = defaultTools()): Promi
       disposition?: { attached_pic?: number };
     }[];
   };
+  const formats = (j.format?.format_name ?? "").split(",").filter(Boolean);
+  const unsafe = formats.find((f) => REFERENCE_DEMUXERS.test(f));
+  if (unsafe) throw new Error(`unsupported input container: ${unsafe}`);
   const streams = j.streams ?? [];
   const v = streams.find((s) => s.codec_type === "video" && !s.disposition?.attached_pic);
   const a = streams.find((s) => s.codec_type === "audio");
   const durationSec = Number(j.format?.duration ?? 0);
   if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error("input has no duration");
   return {
+    formats,
     durationSec,
     video:
       v && v.width && v.height

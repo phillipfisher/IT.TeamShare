@@ -6,6 +6,7 @@ import { HyperDHT } from "@teamshare/native-network";
 import {
   encodeSigned,
   objectId,
+  preparePackage,
   preparePublication,
   signObject,
   type Delegation,
@@ -163,6 +164,45 @@ export function publication(
       recentUntil: 0,
       priority: 0,
       ...over,
+    },
+  };
+}
+
+/** Multi-file package (each file chunked separately, as HLS output is). */
+export function packagePublication(
+  w: World,
+  name: string,
+  fileSizes = [20 * 1024, 5 * 1024, 17 * 1024],
+  chunkSize = 16 * 1024,
+): Publication {
+  const files = fileSizes.map((n, i) => ({
+    path: `f${i}.bin`,
+    contentType: "application/octet-stream",
+    bytes: randomBytes(n),
+  }));
+  const { manifestBody, chunkData } = preparePackage(files, {
+    creator: w.root.publicKey,
+    publication: name,
+    kind: "vod",
+    chunkSize,
+    now: nowSec(),
+  });
+  const signed = signObject("manifest", manifestBody, w.server);
+  return {
+    name,
+    chunks: chunkData,
+    manifest: encodeSigned(signed),
+    policy: {
+      publication: name,
+      kind: "vod",
+      manifestHash: objectId(signed),
+      size: manifestBody.size,
+      chunkSize,
+      chunkCount: chunkData.length,
+      minReplicas: 2,
+      maxExtraReplicas: 0,
+      recentUntil: 0,
+      priority: 0,
     },
   };
 }

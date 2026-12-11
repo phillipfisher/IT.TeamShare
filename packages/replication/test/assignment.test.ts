@@ -5,6 +5,8 @@ import {
   AssignmentBook,
   AssignmentError,
   assignmentId,
+  chunkBytes,
+  chunkCount,
   decodeAssignment,
   encodeAssignment,
   type SignedAssignment,
@@ -42,6 +44,27 @@ describe("signed publisher assignments", () => {
     const cur = book.get(w.hex, NOW);
     expect(cur?.assignment.policies.map((p) => p.publication)).toEqual(["p1", "p2"]);
     expect(cur?.expired).toBe(false);
+  });
+
+  it("carries an explicit chunk count for multi-file packages and validates it", () => {
+    const { w, book } = setup();
+    const multi = policy("pkg", { size: 250, chunkCount: 5 });
+    const decoded = decodeAssignment(encodeAssignment(w.assign({ policies: [multi] })));
+    expect(book.accept(decoded, NOW)).toBe("accepted");
+    const p = decoded.body.policies[0]!;
+    expect(chunkCount(p)).toBe(5);
+    expect([0, 4, 5].map((i) => chunkBytes(p, i))).toEqual([50, 50, 0]);
+    expect(code(() => w.assign({ policies: [policy("x", { size: 400, chunkCount: 3 })] }))).toBe(
+      "bad-assignment",
+    );
+    // Manifest bodies: exact per-file sizes (files of 150 and 30 bytes, chunkSize 100).
+    const files = [
+      { size: 150, firstChunk: 0, chunkCount: 2 },
+      { size: 30, firstChunk: 2, chunkCount: 1 },
+    ];
+    const m = { size: 180, chunkSize: 100, files };
+    expect(chunkCount(m)).toBe(3);
+    expect([0, 1, 2].map((i) => chunkBytes(m, i))).toEqual([100, 50, 30]);
   });
 
   it("rejects tampering, wrong signer roles, missing scope and revoked delegates", () => {

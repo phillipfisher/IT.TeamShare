@@ -32,6 +32,8 @@ Status: **implemented and tested on localhost and in CI only. Not production rea
 - `packages/replication`: 34 tests. Simulations cover churn, insufficient capacity, stale reports,
   disk failure, creator withdrawal and an offline Publisher.
   - Assertion: no cross-creator borrowing.
+  - Multi-file (HLS-style) package replication over the testnet. This exposed and fixed a policy
+    chunk-count mismatch that made Agents reject package manifests.
   - Assertion: no deletion below target caused by stale claims. This regression was found and
     fixed during the phase.
 - `apps/agent`: 23 tests, using real HyperDHT testnet nodes on localhost.
@@ -58,7 +60,6 @@ Status: **implemented and tested on localhost and in CI only. Not production rea
 - ADR-001 dual-network migration is not implemented in the Agent, and there is no default public
   bootstrap.
 - `Holdings` has no restore API (holdings are rebuilt from the store on restart).
-- `ChunkStore` cannot list or delete a single chunk.
 - File permissions are not hardened on Windows.
 
 ## Security implications

@@ -9,6 +9,7 @@ import {
   heldChunks,
   holdsAll,
   invitation,
+  packagePublication,
   publication,
   startAgent,
   testConfig,
@@ -118,5 +119,45 @@ describe("replication over real connections", () => {
       30_000,
       "assignment and manifest relayed by peers",
     );
+  });
+});
+
+describe("multi-file packages", () => {
+  it("replicates an HLS-style package whose chunk count exceeds ceil(size / chunkSize)", async () => {
+    const net = await createTestnet();
+    const dirs = await dataDirs();
+    const w = creatorWorld();
+    const pkg = packagePublication(w, "pkg-1");
+    expect(pkg.chunks.length).toBeGreaterThan(Math.ceil(pkg.policy.size / pkg.policy.chunkSize));
+    const seed = await startSeed({
+      network: { name: "testnet", bootstrap: net.bootstrap },
+      creator: w.root.publicKey,
+      delegations: w.delegations,
+      assignment: w.assignment([pkg.policy]),
+      manifests: [pkg.manifest],
+      chunks: chunkSource(pkg),
+    });
+    const agents: TestAgent[] = [];
+    try {
+      for (const n of ["a", "b"]) {
+        const a = await startAgent(testConfig(dirs.make(n), net.bootstrap));
+        agents.push(a);
+        await a.ts.enroll({
+          invitation: invitation(w, seed.publicKey),
+          storageBytes: "1 MiB",
+          consent: true,
+        });
+      }
+      await waitFor(
+        () => agents.every((a) => holdsAll(a, w.hex, pkg)),
+        40_000,
+        "both Agents hold the package",
+      );
+    } finally {
+      for (const a of agents) await a.stop().catch(() => undefined);
+      await seed.close();
+      await net.destroy();
+      await dirs.cleanup();
+    }
   });
 });

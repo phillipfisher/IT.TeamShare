@@ -115,9 +115,9 @@ export class AssignmentIssuer {
           kind: r.kind,
           manifestHash: fromHex(r.manifestHash),
           size: r.size,
-          // NOTE: multi-file packages chunk each file separately, so the manifest may hold more
-          // chunks than ceil(size/chunkSize); see PUBLISHER.md (reported to replication).
           chunkSize: r.chunkSize,
+          // Multi-file packages chunk each file separately, so they can hold more chunks.
+          ...(r.chunkCount !== Math.ceil(r.size / r.chunkSize) ? { chunkCount: r.chunkCount } : {}),
           minReplicas: s.minReplicas,
           maxExtraReplicas: s.maxExtraReplicas,
           recentUntil: s.recentWindowDays > 0 ? recentUntil : 0,

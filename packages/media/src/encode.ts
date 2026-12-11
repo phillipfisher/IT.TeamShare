@@ -1,6 +1,12 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { defaultTools, run, type ProbeResult, type Tools } from "./ffmpeg.js";
+import {
+  defaultTools,
+  INPUT_PROTOCOL_WHITELIST,
+  run,
+  type ProbeResult,
+  type Tools,
+} from "./ffmpeg.js";
 import type { LadderPlan } from "./ladder.js";
 
 export interface EncodeOptions {
@@ -23,7 +29,15 @@ export function hlsArgs(
 ): string[] {
   const seg = opts.segmentSeconds ?? 4;
   const enc = opts.videoEncoder ?? "libx264";
-  const args = ["-hide_banner", "-nostdin", "-y", "-i", input];
+  const args = [
+    "-hide_banner",
+    "-nostdin",
+    "-y",
+    "-protocol_whitelist",
+    INPUT_PROTOCOL_WHITELIST,
+    "-i",
+    input,
+  ];
   const n = plan.renditions.length;
   const hasVideo = src.video !== null;
   if (hasVideo) {

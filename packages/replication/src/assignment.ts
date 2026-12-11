@@ -23,6 +23,11 @@ export interface PublicationPolicy {
   manifestHash: Uint8Array;
   size: number;
   chunkSize: number;
+  /**
+   * Stored chunk count when it differs from `ceil(size / chunkSize)`: multi-file packages chunk
+   * every file separately. Omitted (and not encoded) for single-file publications.
+   */
+  chunkCount?: number;
   /** Preservation minimum: swarm copies excluding the Publisher. Never intentionally undercut. */
   minReplicas: number;
   /** Upper bound on demand/recent extras above the minimum. */
@@ -60,13 +65,36 @@ export class AssignmentError extends Error {
   }
 }
 
-export const chunkCount = (p: Pick<PublicationPolicy, "size" | "chunkSize">): number =>
-  Math.ceil(p.size / p.chunkSize);
+/** Chunk layout of a single-file or multi-file publication (policy or manifest body). */
+export interface ChunkLayout {
+  size: number;
+  chunkSize: number;
+  chunkCount?: number;
+  files?: readonly { size: number; firstChunk: number; chunkCount: number }[] | null;
+}
 
-export const chunkBytes = (
-  p: Pick<PublicationPolicy, "size" | "chunkSize">,
-  index: number,
-): number => Math.max(0, Math.min(p.chunkSize, p.size - index * p.chunkSize));
+export const chunkCount = (p: ChunkLayout): number =>
+  p.files
+    ? p.files.reduce((n, f) => n + f.chunkCount, 0)
+    : (p.chunkCount ?? Math.ceil(p.size / p.chunkSize));
+
+/**
+ * Plaintext bytes in chunk `index`. Exact for manifests (per-file layout) and single-file policies;
+ * for multi-file policies, which carry only totals, it is the even share `ceil(size / chunkCount)`.
+ */
+export const chunkBytes = (p: ChunkLayout, index: number): number => {
+  if (p.files) {
+    const f = p.files.find((x) => index >= x.firstChunk && index < x.firstChunk + x.chunkCount);
+    return f
+      ? Math.max(0, Math.min(p.chunkSize, f.size - (index - f.firstChunk) * p.chunkSize))
+      : 0;
+  }
+  if (p.chunkCount !== undefined) {
+    if (index < 0 || index >= p.chunkCount) return 0;
+    return Math.min(p.chunkSize, Math.ceil(p.size / p.chunkCount));
+  }
+  return Math.max(0, Math.min(p.chunkSize, p.size - index * p.chunkSize));
+};
 
 export const poolOf = (kind: PublicationKind): "storage" | "live" =>
   kind === "live" ? "live" : "storage";
@@ -78,6 +106,7 @@ function policyCbor(p: PublicationPolicy): CborValue {
     manifestHash: p.manifestHash,
     size: p.size,
     chunkSize: p.chunkSize,
+    ...(p.chunkCount !== undefined ? { chunkCount: p.chunkCount } : {}),
     minReplicas: p.minReplicas,
     maxExtraReplicas: p.maxExtraReplicas,
     recentUntil: p.recentUntil,
@@ -122,6 +151,11 @@ export function checkAssignmentShape(a: Assignment): void {
     if (!(p.manifestHash instanceof Uint8Array) || p.manifestHash.length !== 32)
       bad("manifestHash");
     if (!isUint(p.size) || p.size < 1 || !isUint(p.chunkSize) || p.chunkSize < 1) bad("size");
+    if (
+      p.chunkCount !== undefined &&
+      (!isUint(p.chunkCount) || p.chunkCount < Math.ceil(p.size / p.chunkSize))
+    )
+      bad("chunkCount");
     if (chunkCount(p) > MAX_CHUNKS_PER_PUBLICATION) bad("too many chunks");
     if (!isUint(p.minReplicas) || p.minReplicas < 1 || p.minReplicas > MAX_REPLICAS)
       bad("minReplicas");
@@ -165,6 +199,7 @@ function decodePolicy(v: CborValue): PublicationPolicy {
     manifestHash: v.manifestHash as Uint8Array,
     size: v.size as number,
     chunkSize: v.chunkSize as number,
+    ...(v.chunkCount !== undefined ? { chunkCount: v.chunkCount as number } : {}),
     minReplicas: v.minReplicas as number,
     maxExtraReplicas: v.maxExtraReplicas as number,
     recentUntil: v.recentUntil as number,

@@ -215,6 +215,16 @@ describe.runIf(haveTools)("FFmpeg encoding (real FFmpeg)", () => {
       expect(bytes).toEqual(new Uint8Array(await readFile(join(out, ...f.path.split("/")))));
     }
   });
+
+  it("refuses playlist and concat inputs that could pull in other local files", async () => {
+    const list = join(dir, "list.txt");
+    await writeFile(list, `ffconcat version 1.0\nfile '${src.replace(/\\/g, "/")}'\n`);
+    await expect(probe(list, tools)).rejects.toThrow(/ffprobe failed|unsupported input/);
+    const m3u8 = join(dir, "evil.m3u8");
+    await writeFile(m3u8, `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${src}\n#EXT-X-ENDLIST\n`);
+    await expect(probe(m3u8, tools)).rejects.toThrow(/unsupported input container: hls/);
+    expect((await probe(src, tools)).formats).toContain("mp4");
+  });
 });
 
 describe("large file packaging", () => {

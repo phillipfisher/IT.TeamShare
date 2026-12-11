@@ -362,8 +362,8 @@ Operator CLI:
   - Upload and job ids are `[A-Za-z0-9_-]` only.
 - **FFmpeg input.** Inputs that look like playlists or concat lists (`#EXTM3U`, `ffconcat`,
   `[playlist]`, SDP, XML) are refused before probing, to block FFmpeg local-file and SSRF
-  tricks. FFmpeg's own protocol whitelist is still missing in `@teamshare/media`; see bugs
-  below.
+  tricks. `@teamshare/media` also passes `-protocol_whitelist file` to FFmpeg and ffprobe
+  and refuses reference-following demuxers (hls, concat, sdp, ...) after probing.
 - **Keys.**
   - Private publication keys are wrapped with the KEK at rest.
   - They are released only by the interim endpoint, with `no-store`, after the JWT, the
@@ -410,8 +410,8 @@ up immediately, while seeding starts in the background.
 
 - **Untested environments.** Testing has been on localhost and the HyperDHT testnet only. No
   multi-network/NAT test and no load test.
-- **Docker.** The **Docker image has not been built**: the Docker daemon was not running in
-  this environment. Treat the Dockerfile as unverified.
+- **Docker.** The image is built and smoke-tested (non-root, entry module loads) by the
+  `Containers` CI workflow. It has not been run as a long-lived service on real networks.
 - **Pending desktop pieces.**
   - The desktop GUI is pending.
   - There is no OS keychain: the credential is a 0600 file.
@@ -436,10 +436,9 @@ up immediately, while seeding starts in the background.
    - a tombstone removed the manifest an old entry refers to.
 
    Long-lived catalogs need snapshot or compaction support.
-2. `@teamshare/replication` `PublicationPolicy` derives `chunkCount = ceil(size/chunkSize)`.
-   For multi-file (HLS) packages that differs from `manifest.chunks.length`, because each
-   file is chunked separately.
-3. `@teamshare/media` `hlsArgs` sets no FFmpeg `-protocol_whitelist` / format restriction
-   (local-file and SSRF risk via crafted inputs). It is mitigated here by input sniffing, but
-   it should be fixed in media.
+2. Fixed: `@teamshare/replication` policies now carry an optional signed `chunkCount` for
+   multi-file packages (set by `AssignmentIssuer` when it differs from
+   `ceil(size/chunkSize)`); previously Agents rejected HLS package manifests.
+3. Fixed: `@teamshare/media` passes `-protocol_whitelist file` and refuses reference-following
+   demuxers.
 4. `@teamshare/media` `packageHls` reads the whole package into memory (see Limitations).

@@ -311,10 +311,29 @@ describe("signed replication assignments", () => {
     const iss = await AssignmentIssuer.open(join(dir, "assign6"), w, c.server);
     const s1 = await iss.current();
     expect(s1.body.policies.map((p) => p.publication)).toEqual(["a1"]);
+    expect(s1.body.policies[0]!.chunkCount).toBeUndefined();
+    // Two 3000-byte files at chunkSize 2048 hold 4 chunks, not ceil(6000 / 2048) = 3.
+    const files = [0, 1].map((i) => ({
+      path: `f${i}.bin`,
+      contentType: "application/octet-stream",
+      bytes: randomBytes(3000),
+    }));
+    const pkg = preparePackage(files, {
+      creator: c.root.publicKey,
+      publication: "a2",
+      kind: "file",
+      metadata: {},
+      chunkSize: 2048,
+      now: 1,
+    });
+    w.publish(encodeSigned(signObject("manifest", pkg.manifestBody, c.server)), meta());
+    const multi = (await iss.current()).body.policies.find((p) => p.publication === "a2");
+    expect(multi?.chunkCount).toBe(4);
+    w.tombstone("a2");
     w.tombstone("a1");
     const s2 = await iss.current();
-    expect(s2.body.seq).toBe(s1.body.seq + 1);
-    expect(s2.body.tombstones).toEqual(["a1"]);
+    expect(s2.body.seq).toBeGreaterThan(s1.body.seq);
+    expect(s2.body.tombstones).toContain("a1");
     const book = new AssignmentBook();
     book.addCreator(c.trust());
     expect(book.accept(s2, Math.floor(Date.now() / 1000))).toBeTruthy();
