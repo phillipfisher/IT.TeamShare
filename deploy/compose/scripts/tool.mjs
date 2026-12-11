@@ -1,4 +1,4 @@
-// TeamShare compose demo diagnostics (runs in the Agent image, e.g. the `bridge` container).
+// TeamShare compose demo diagnostics (runs in the Agent image, e.g. the `dht-nodes` container).
 //
 //   node demo/tool.mjs manifest <publication>
 //       Prints {publication, chunks, size} of the signed manifest served by the Publisher Server.
@@ -8,11 +8,10 @@
 //       the concatenated chunk bytes (for a public file this equals the SHA-256 of the file).
 import { createHash } from "node:crypto";
 import { equalBytes, fromHex, hash } from "@teamshare/crypto";
-import { createDht } from "@teamshare/native-network";
+import { PeerLink, createDht } from "@teamshare/native-network";
 import { decodeSigned } from "@teamshare/protocol";
-import { PeerLink } from "../dist/wire.js";
 
-const PUBLISHER_URL = process.env.BRIDGE_PUBLISHER_URL ?? "http://publisher-server:8080";
+const PUBLISHER_URL = process.env.TOOL_PUBLISHER_URL ?? "http://publisher-server:8080";
 const [cmd, a, b] = process.argv.slice(2);
 
 async function manifest(pub) {

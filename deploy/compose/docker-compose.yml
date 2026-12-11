@@ -7,9 +7,10 @@
 #   init            one-shot: generates the creator root key, server delegation, KEK, CSRF secret,
 #                   relay secrets and the TEST FIXTURE CMS key pair into named volumes
 #   relay           isolated HyperDHT bootstrap + WS signaling + embedded dev TURN credentials
-#   publisher-server  authoritative catalog, job API, dashboard (http://localhost:8080/dashboard/)
-#   dht-nodes       DEMO ONLY: 5 persistent DHT nodes (HyperDHT NAT detection needs >= 3)
-#   bridge          DEMO ADAPTER: hands Publisher Server content to Agents (see scripts/bridge.mjs)
+#   publisher-server  authoritative catalog, job API, dashboard (http://localhost:8080/dashboard/);
+#                   seeds Agents over the Agent peer protocol and verifies their replicas itself
+#   dht-nodes       DEMO ONLY: 5 persistent DHT nodes (HyperDHT NAT detection needs >= 3); also
+#                   hosts the smoke test's diagnostics tool (scripts/tool.mjs)
 #   agent1..3       independent volunteer Agents, each with its own volume
 #   cms-fixture     TEST FIXTURE (profile "tools"), mints CMS-shaped JWTs. NOT THE REAL CMS.
 # See docs/DEPLOYMENT.md.
@@ -122,6 +123,8 @@ services:
       relay: { condition: service_healthy }
     environment:
       TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
+      TEAMSHARE_NETWORK_NAME: teamshare-demo
+      TOOL_PUBLISHER_URL: http://publisher-server:8080
       DHT_NODES: "5"
     volumes:
       - ./scripts:/app/demo:ro
@@ -130,7 +133,7 @@ services:
       teamshare: { ipv4_address: 172.30.0.11 }
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 256m }
+        limits: { cpus: "0.5", memory: 384m }
 
   publisher-server:
     <<: [*hardening, *publisher-image]
@@ -174,26 +177,6 @@ services:
     deploy:
       resources:
         limits: { cpus: "2.0", memory: 1g }
-
-  bridge:
-    <<: [*hardening, *agent-image]
-    entrypoint: ["/usr/bin/tini", "--", "node", "/app/demo/bridge.mjs"]
-    command: []
-    depends_on:
-      publisher-server: { condition: service_healthy }
-    environment:
-      BRIDGE_PUBLISHER_URL: http://publisher-server:8080
-      BRIDGE_SECRETS_DIR: /run/teamshare-demo
-      TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
-      TEAMSHARE_NETWORK_NAME: teamshare-demo
-    volumes:
-      - demo-secrets:/run/teamshare-demo:ro
-      - ./scripts:/app/demo:ro
-    healthcheck: { disable: true }
-    networks: [teamshare]
-    deploy:
-      resources:
-        limits: { cpus: "1.0", memory: 512m }
 
   agent1:
     <<: *agent

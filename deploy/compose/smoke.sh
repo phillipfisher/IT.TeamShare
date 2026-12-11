@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # TeamShare compose demo smoke test (Linux, Docker Engine with the compose plugin, curl, jq).
 #
-# Builds the images, starts relay + publisher-server + bridge + 3 independent Agents, mints a
-# TEST FIXTURE CMS JWT, publishes a random file and a short FFmpeg-generated VOD through the
-# Publisher Server job API, enrolls the Agents with the root-signed demo invitation and asserts
-# that at least MIN_AGENTS Agents hold every chunk of both publications. It then fetches every
-# chunk of the file from an Agent over HyperDHT (hash-verified) and compares the SHA-256 of the
-# reassembled bytes with the uploaded file. Tears everything down (including volumes) at the end.
+# Builds the images, starts relay + publisher-server + 3 independent Agents, mints a TEST FIXTURE
+# CMS JWT, publishes a random file and a short FFmpeg-generated VOD through the Publisher Server
+# job API, enrolls the Agents with the root-signed demo invitation (pinning the Publisher Server's
+# DHT key) and asserts that at least MIN_AGENTS Agents hold every chunk of both publications,
+# replicated straight from the Publisher Server over the Agent peer protocol, and that the server
+# reports verifiedReplicas >= MIN_AGENTS (it verifies replicas itself by fetching chunks). It then
+# fetches every chunk of the file from an Agent over HyperDHT (hash-verified) and compares the
+# SHA-256 of the reassembled bytes with the uploaded file. Tears everything down (including
+# volumes) at the end.
 #
 # Env: KEEP=1 keeps the stack running; MIN_AGENTS (default 2); REPL_TIMEOUT seconds (default 420);
 #      SKIP_VOD=1 skips the FFmpeg VOD; COMPOSE_BUILD=0 skips --build.
@@ -57,11 +60,11 @@ mkdir -p "$WORK"
 # ---------------------------------------------------------------- build and start
 log "building and starting the stack"
 if [ "${COMPOSE_BUILD:-1}" = "1" ]; then dc build; fi
-dc up -d --wait --wait-timeout 300 relay publisher-server bridge "${AGENTS[@]}"
+dc up -d --wait --wait-timeout 300 relay dht-nodes publisher-server "${AGENTS[@]}"
 dc ps
 
 log "checking non-root users"
-for s in relay publisher-server bridge "${AGENTS[@]}"; do
+for s in relay dht-nodes publisher-server "${AGENTS[@]}"; do
   uid="$(dc exec -T "$s" id -u)"
   [ "$uid" != "0" ] || fail "$s runs as root"
   echo "$s uid=$uid"
@@ -162,7 +165,7 @@ done
 # ---------------------------------------------------------------- replication
 declare -A NCHUNKS
 for p in "${PUBS[@]}"; do
-  NCHUNKS[$p]="$(dc exec -T bridge node demo/tool.mjs manifest "$p" | jq -r .chunks)"
+  NCHUNKS[$p]="$(dc exec -T dht-nodes node /app/demo/tool.mjs manifest "$p" | jq -r .chunks)"
   echo "publication $p has ${NCHUNKS[$p]} chunks"
 done
 
@@ -190,6 +193,24 @@ while :; do
 done
 log "replication target reached"
 
+log "waiting for the Publisher Server to verify >= $MIN_AGENTS replicas itself"
+deadline=$(($(date +%s) + REPL_TIMEOUT))
+while :; do
+  ok=1
+  line=""
+  for p in "${PUBS[@]}"; do
+    n="$(curl -fsS "${AUTH[@]}" "$API/api/publications/$p/status" | jq -r .verifiedReplicas)"
+    line+="${p:0:8} verifiedReplicas=$n "
+    [ "$n" -ge "$MIN_AGENTS" ] || ok=0
+  done
+  echo "$line"
+  [ "$ok" = 1 ] && break
+  [ "$(date +%s)" -lt "$deadline" ] || fail "server did not verify $MIN_AGENTS replicas"
+  sleep 5
+done
+curl -fsS "${AUTH[@]}" "$API/api/dashboard" |
+  jq -c '{seeding, agents, warnings, publications: [.publications[] | {publication, verifiedReplicas, ready}]}'
+
 # ---------------------------------------------------------------- fetch back from an Agent
 log "fetching every chunk of the file from Agents over HyperDHT and comparing hashes"
 verified=0
@@ -197,7 +218,7 @@ for a in "${AGENTS[@]}"; do
   s="$(dc exec -T "$a" node dist/main.js status)"
   held="$(jq -r --arg p "$FILE_PUB" '[.modules.teamshare.creators[]?.publications[]? | select(.publication==$p) | .chunks] | add // 0' <<<"$s")"
   [ "$held" = "${NCHUNKS[$FILE_PUB]}" ] || continue
-  out="$(dc exec -T bridge node demo/tool.mjs verify "${AGENT_ID[$a]}" "$FILE_PUB")" || fail "verify from $a"
+  out="$(dc exec -T dht-nodes node /app/demo/tool.mjs verify "${AGENT_ID[$a]}" "$FILE_PUB")" || fail "verify from $a"
   echo "$a: $out"
   [ "$(jq -r .sha256 <<<"$out")" = "$FILE_SHA" ] || fail "SHA-256 from $a does not match the uploaded file"
   verified=$((verified + 1))
@@ -205,7 +226,7 @@ done
 [ "$verified" -ge "$MIN_AGENTS" ] || fail "only $verified Agents verified"
 if [ -n "${VOD_PUB:-}" ]; then
   for a in "${AGENTS[@]}"; do
-    out="$(dc exec -T bridge node demo/tool.mjs verify "${AGENT_ID[$a]}" "$VOD_PUB" 2>&1)" && {
+    out="$(dc exec -T dht-nodes node /app/demo/tool.mjs verify "${AGENT_ID[$a]}" "$VOD_PUB" 2>&1)" && {
       echo "$a VOD: $out"
       break
     }

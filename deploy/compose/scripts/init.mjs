@@ -60,23 +60,16 @@ write(OUT, "server.delegation", delegation);
 
 write(OUT, "kek", seedHex());
 write(OUT, "csrf-secret", seedHex());
+// The Publisher Server's HyperDHT identity: Agents are invited to this key (peer protocol).
 const publisherDhtSeed = seedHex();
 write(OUT, "publisher-dht.seed", publisherDhtSeed);
-write(
-  OUT,
-  "publisher-dht.pub",
-  toHex(HyperDHT.keyPair(Buffer.from(publisherDhtSeed, "hex")).publicKey),
-);
+const publisherDhtPub = toHex(HyperDHT.keyPair(Buffer.from(publisherDhtSeed, "hex")).publicKey);
+write(OUT, "publisher-dht.pub", publisherDhtPub);
 
 // Relay operator identity, TURN REST secret, admin token.
 write(OUT, "relay-operator.seed", seedHex());
 write(OUT, "turn-secret", randomBytes(24).toString("base64url"));
 write(OUT, "relay-admin-token", randomBytes(32).toString("base64url"));
-
-// Demo publisher bridge identity (see bridge.mjs): the HyperDHT key Agents are invited to.
-const bridgeSeed = seedHex();
-write(OUT, "bridge.seed", bridgeSeed);
-const bridgePub = toHex(keyPairFromSeed(bytes(bridgeSeed)).publicKey);
 
 // TEST FIXTURE standing in for the CMS signing key (ES256 / P-256). NOT the real CMS.
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -97,7 +90,7 @@ const invitation = {
   v: 1,
   creator: toHex(root.publicKey),
   name: "TeamShare compose demo creator (TEST)",
-  publisherKey: bridgePub,
+  publisherKey: publisherDhtPub,
   ...(SIGNALING.length ? { signalingUrls: SIGNALING } : {}),
   delegations: [Buffer.from(delegation, "base64").toString("hex")],
 };
@@ -106,5 +99,5 @@ write(OUT, "invitation.json", JSON.stringify(invitation, null, 2));
 
 write(OUT, ".initialised", new Date().toISOString());
 console.log(`init: creator ${toHex(root.publicKey)}`);
-console.log(`init: server key ${serverPub}, bridge key ${bridgePub}`);
+console.log(`init: server key ${serverPub}, publisher DHT key ${publisherDhtPub}`);
 console.log("init: demo secrets written (TEST FIXTURE CMS key generated; not the real CMS)");
