@@ -232,9 +232,9 @@ pnpm exec eslint apps/agent
   times and capacity are unmeasured.
 - **Desktop tray app** is not implemented (Phase 8). Signed updates and multi-platform installers
   are pending too.
-- **Docker image** was not built in this environment: the Docker Desktop engine was not running.
-  The Dockerfile follows the same pattern as `apps/relay` and `apps/publisher-server`, but is
-  unverified.
+- **Docker image** is built and smoke-tested (non-root, entry module loads) in the `Containers`
+  GitHub Actions workflow; x64 + ARM64 builds run on tags. It has not been run as a long-lived
+  service on real networks.
 - **Peer reports are not signed.** They are only authenticated by the Noise channel, so they can't
   be shown to third parties.
 - **Claim verification is a spot-check.** A peer can proxy chunks from someone else. Phase 7
@@ -254,6 +254,6 @@ pnpm exec eslint apps/agent
   into the Agent yet.
 - **Restart over budget.** If persisted allocations exceed a reduced module cap, the affected
   creator is restored with a zero allocation and released gracefully.
-- **WebRTC reconnect.** The WebRTC agent from `webrtc-gateway` doesn't reconnect on signaling
-  WebSocket loss. The Agent retries registration on each discovery tick only when the registration
-  failed, not when an established registration later drops.
+- **WebRTC reconnect.** `webrtc-gateway` now re-registers with capped exponential backoff after a
+  signaling WebSocket drop (on by default). This is covered by unit tests only, not by long-running
+  network tests.

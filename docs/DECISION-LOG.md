@@ -12,3 +12,7 @@
 | D-8 | 2026-12-11 | Native WebRTC: `node-datachannel` (MPL-2.0) chosen after passing Chrome/Edge interop; `werift`/`@roamhq/wrtc` not needed | Engineering (ADR-002 validation) |
 | D-9 | 2026-12-11 | `node-turn` used only as a dev/test TURN fixture; production TURN chosen in Phase 7 | Engineering |
 | D-10 | 2026-12-11 | Payload index uses `node:sqlite`, not `better-sqlite3` (no native build) | Engineering |
+| D-11 | 2026-12-11 | User approved all remaining phases ("you have approval for all phases. make it so"); work proceeds without per-phase stops, with per-phase reports kept | User |
+| D-12 | 2026-12-11 | Production TURN is an external coturn using the relay's shared-secret REST credentials; `node-turn` stays dev/test only (it crashes on malformed 3-byte datagrams) | Engineering (Phase 7) |
+| D-13 | 2026-12-11 | Container images (agent, relay, publisher-server): non-root; amd64 built and smoke-tested in CI on every push, x64 + ARM64 built on tags; pushed to GHCR (free for public repos) only for `v*` tags | Engineering (Phase 8) |
+| D-14 | 2026-12-11 | Replication uses two-step holding release so a stale replica claim can never delete below target | Engineering (Phase 4) |

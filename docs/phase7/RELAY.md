@@ -156,4 +156,3 @@ was **not** built: the Docker daemon was not running in the development environm
 - Contribution confidence is not proof. A Sybil star of non-reciprocal fake clients around an agent that really stores a little data is limited only by per-counterparty caps, corroboration and diversity, and rewards must treat the score as advisory. `RewardsBindingVerifier` (CMS rewards association) is CMS-side and not hosted by the relay.
 - Embedded TURN: UDP only, single process, and only the quotas described above. Per-IP limits use the TCP/UDP source address, so CGNAT users share limits. Behind a reverse proxy the HTTP per-IP limiter sees the proxy address (no `X-Forwarded-For` support, intentionally, to avoid spoofing).
 - coturn: no per-user byte quota and the secret lives in the config file.
-- There is no root `.dockerignore`, so `COPY . .` sends `node_modules` and `dist` in the build context (applies to all Dockerfiles; a root change outside this scope).
