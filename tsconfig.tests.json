@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "rootDir": ".",
+    "paths": {
+      "@teamshare/crypto": ["./packages/crypto/src/index.ts"],
+      "@teamshare/protocol": ["./packages/protocol/src/index.ts"],
+      "@teamshare/storage": ["./packages/storage/src/index.ts"],
+      "@teamshare/native-network": ["./packages/native-network/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/test", "packages/*/src/*.d.ts", "vitest.config.ts"]
+}

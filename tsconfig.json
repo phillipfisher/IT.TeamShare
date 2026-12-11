@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/crypto" },
+    { "path": "packages/protocol" },
+    { "path": "packages/storage" },
+    { "path": "packages/native-network" },
+    { "path": "packages/conformance" }
+  ]
+}

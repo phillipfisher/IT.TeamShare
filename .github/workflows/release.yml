@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm run test
+      - run: pnpm run licenses:check
+      - name: Package source and conformance fixtures
+        run: |
+          mkdir dist-release
+          git archive --format=tar.gz -o "dist-release/teamshare-${GITHUB_REF_NAME}-source.tar.gz" HEAD
+          cp packages/conformance/fixtures/v1.json dist-release/teamshare-protocol-fixtures-v1.json
+          (cd dist-release && sha256sum * > SHA256SUMS)
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist-release/* $flags \
+            --title "TeamShare $GITHUB_REF_NAME" \
+            --notes-file docs/RELEASE-NOTES.md
