@@ -40,6 +40,7 @@ x-agent: &agent
   command: ["start"]
   depends_on:
     relay: { condition: service_healthy }
+    dht-nodes: { condition: service_started }
   environment: &agent-env
     TEAMSHARE_CONFIG: /etc/teamshare/agent.json
     TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
@@ -110,11 +111,32 @@ services:
       resources:
         limits: { cpus: "1.0", memory: 256m }
 
+  # DEMO ONLY: 5 persistent DHT nodes so HyperDHT NAT detection works on the isolated network
+  # (see scripts/dht-nodes.mjs). Real networks have many DHT nodes.
+  dht-nodes:
+    <<: [*hardening, *agent-image]
+    entrypoint: ["/usr/bin/tini", "--", "node", "/app/demo/dht-nodes.mjs"]
+    command: []
+    depends_on:
+      relay: { condition: service_healthy }
+    environment:
+      TEAMSHARE_BOOTSTRAP: 172.30.0.10:49737
+      DHT_NODES: "5"
+    volumes:
+      - ./scripts:/app/demo:ro
+    healthcheck: { disable: true }
+    networks:
+      teamshare: { ipv4_address: 172.30.0.11 }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256m }
+
   publisher-server:
     <<: [*hardening, *publisher-image]
     depends_on:
       init: { condition: service_completed_successfully }
       relay: { condition: service_healthy }
+      dht-nodes: { condition: service_started }
     environment:
       TEAMSHARE_DATA_DIR: /data
       TEAMSHARE_HOST: 0.0.0.0
