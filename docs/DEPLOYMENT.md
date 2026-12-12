@@ -43,7 +43,12 @@ never runs `cms-fixture`.
 ### Run it
 
 Requirements: Docker Engine with the Compose v2 plugin. The smoke test also needs `bash`, `curl`
-and `jq`.
+and `jq`. On Windows, run it from Git Bash with Docker Desktop, and install jq with
+`winget install jqlang.jq` (open a new shell afterwards). The script turns off MSYS path
+conversion for its `docker` calls itself.
+
+The easiest way to get a populated demo is to run the smoke test with the stack left running:
+`KEEP=1 bash deploy/compose/smoke.sh`.
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml up -d --build --wait
@@ -54,6 +59,12 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/session
 docker compose -f deploy/compose/docker-compose.yml exec -T agent1 \
   sh -c 'cat /run/teamshare-demo/invitation.json' 2>/dev/null || true   # agents do not mount secrets; see smoke.sh
 ```
+
+To use the dashboard at <http://localhost:8080/dashboard/>, mint a token with
+`--role admin --ttl 86400`. In the browser's developer tools (Application ? Cookies), add a cookie
+named `token` with the JWT as its value and path `/` on `http://localhost:8080`, then reload.
+Use `localhost`, not `127.0.0.1`, because the server's public origin is `http://localhost:8080`.
+The server sets the `ts_csrf` cookie itself.
 
 The Agents intentionally do not mount the secrets volume. `smoke.sh` shows the supported flow:
 

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -175,6 +176,28 @@ describe("authoritative single-writer catalog", () => {
     expect(w2.head.seq).toBe(3);
     expect(w2.publish(manifestBytes(c, "pubC").bytes, meta()).committedSeq).toBe(4);
     await w2.close();
+  });
+
+  it("reclaims a stale lock left by a restart that reused the pid, but not a live writer's", async () => {
+    const c = makeCreator();
+    const cdir = join(dir, "catalog-lock");
+    await mkdir(cdir, { recursive: true });
+    // A crashed container restarts with the same pid: the leftover lock names this process.
+    await writeFile(join(cdir, "catalog.lock"), JSON.stringify({ pid: process.pid, start: null }));
+    const w = await CatalogWriter.open(cdir, c.trust(), c.server);
+    await w.close();
+    // A legacy plain-pid lock of another live process is still honoured.
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+      stdio: "ignore",
+    });
+    try {
+      await writeFile(join(cdir, "catalog.lock"), String(other.pid));
+      await expect(CatalogWriter.open(cdir, c.trust(), c.server)).rejects.toThrow(
+        /locked by writer/,
+      );
+    } finally {
+      other.kill();
+    }
   });
 
   it("rejects manifests from another creator or an undelegated key, and non-writer keys", async () => {

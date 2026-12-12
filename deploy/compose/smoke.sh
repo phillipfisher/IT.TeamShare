@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# TeamShare compose demo smoke test (Linux, Docker Engine with the compose plugin, curl, jq).
+# TeamShare compose demo smoke test (Linux, or Windows Git Bash with Docker Desktop; needs the
+# compose plugin, curl and jq).
 #
 # Builds the images, starts relay + publisher-server + 3 independent Agents, mints a TEST FIXTURE
 # CMS JWT, publishes a random file and a short FFmpeg-generated VOD through the Publisher Server
@@ -15,13 +16,19 @@
 #      SKIP_VOD=1 skips the FFmpeg VOD; COMPOSE_BUILD=0 skips --build.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Git Bash (MSYS) rewrites arguments that look like POSIX paths (e.g. /tmp/x inside `docker exec`)
+# into Windows paths; dc() disables that for docker, and our own files use a Windows-style path.
+if pwd -W >/dev/null 2>&1; then
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -W)"
+else
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 WORK="$HERE/.work"
 MIN_AGENTS="${MIN_AGENTS:-2}"
 REPL_TIMEOUT="${REPL_TIMEOUT:-420}"
 API="http://127.0.0.1:8080"
 AGENTS=(agent1 agent2 agent3)
-dc() { docker compose -f "$HERE/docker-compose.yml" "$@"; }
+dc() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker compose -f "$HERE/docker-compose.yml" "$@"; }
 log() { printf '\n[smoke %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 fail() {
   printf '\n[smoke] FAILED: %s\n' "$*" >&2

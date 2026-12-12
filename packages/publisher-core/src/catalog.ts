@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { equalBytes, fromHex, toHex, type KeyPair } from "@teamshare/crypto";
 import {
   ZERO_HASH,
@@ -123,23 +124,72 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Exclusive writer lock: competing catalog writers are refused, stale locks of dead pids reclaimed. */
+/** Linux process start time (clock ticks since boot), used to tell a reused pid from the writer. */
+function procStart(pid: number): string | null {
+  if (process.platform !== "linux") return null;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const heldLocks = new Set<string>();
+
+/**
+ * True if the lock file names a writer that is still running. A lock naming this process's own pid
+ * that this process does not hold is stale: pids are reused across restarts (containers in
+ * particular restart with the same pid).
+ */
+function lockHeld(content: string): boolean {
+  let pid = NaN;
+  let start: string | null = null;
+  try {
+    const j = JSON.parse(content) as unknown;
+    if (j !== null && typeof j === "object") {
+      const o = j as { pid?: unknown; start?: unknown };
+      pid = Number(o.pid);
+      start = typeof o.start === "string" ? o.start : null;
+    } else {
+      pid = Number(j);
+    }
+  } catch {
+    pid = Number(content.trim());
+  }
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  if (!pidAlive(pid)) return false;
+  const now = start === null ? null : procStart(pid);
+  return now === null || now === start;
+}
+
+/** Exclusive writer lock: competing catalog writers are refused, stale locks reclaimed. */
 async function acquireLock(path: string): Promise<void> {
+  const key = resolve(path);
+  if (heldLocks.has(key)) throw new ConflictError("catalog is already open in this process");
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fh = await open(path, "wx", 0o600);
-      await fh.writeFile(String(process.pid));
+      await fh.writeFile(JSON.stringify({ pid: process.pid, start: procStart(process.pid) }));
       await fh.close();
+      heldLocks.add(key);
       return;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const pid = Number((await readFile(path, "utf8").catch(() => "")).trim());
-      if (Number.isSafeInteger(pid) && pid > 0 && pidAlive(pid))
+      const content = await readFile(path, "utf8").catch(() => "");
+      if (lockHeld(content)) {
+        const pid = /\d+/.exec(content)?.[0] ?? "?";
         throw new ConflictError(`catalog is locked by writer pid ${pid}`);
+      }
       await rm(path, { force: true });
     }
   }
   throw new ConflictError("could not acquire catalog lock");
+}
+
+async function releaseLock(path: string): Promise<void> {
+  heldLocks.delete(resolve(path));
+  await rm(path, { force: true });
 }
 
 interface Row {
@@ -190,7 +240,7 @@ export class CatalogWriter {
       return w;
     } catch (e) {
       db?.close();
-      await rm(lockPath, { force: true });
+      await releaseLock(lockPath);
       throw e;
     }
   }
@@ -199,7 +249,7 @@ export class CatalogWriter {
     if (this.closed) return;
     this.closed = true;
     this.db.close();
-    await rm(this.lockPath, { force: true });
+    await releaseLock(this.lockPath);
   }
 
   onChange(fn: () => void): () => void {
